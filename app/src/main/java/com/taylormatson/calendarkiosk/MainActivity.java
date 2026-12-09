@@ -784,8 +784,10 @@ public class MainActivity extends Activity {
         sb.append(".cal-scroll{height:100%;overflow-y:auto;overflow-x:hidden;");
         sb.append("-webkit-overflow-scrolling:touch;}");
         sb.append(".weather{display:table-row;}");
-        sb.append(".weather-inner{display:table-cell;vertical-align:middle;");
-        sb.append("border-top:1px solid #2a3540;background:#152032;padding:36px 28px 40px;}");
+        // Extra bottom pad (~one day-row) lifts ZIP/Today/Tomorrow so the soft
+        // keyboard does not cover the ZIP field on Nabi.
+        sb.append(".weather-inner{display:table-cell;vertical-align:top;");
+        sb.append("border-top:1px solid #2a3540;background:#152032;padding:28px 28px 112px;}");
         sb.append("h1{font-size:32px;margin:20px 20px 6px;font-weight:600;}");
         sb.append(".meta{margin:0 20px 16px;opacity:.7;font-size:15px;}");
         sb.append(".days{padding-bottom:4px;}");
