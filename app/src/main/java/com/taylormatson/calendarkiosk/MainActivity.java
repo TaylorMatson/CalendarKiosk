@@ -1,6 +1,7 @@
 package com.taylormatson.calendarkiosk;
 
 import android.app.Activity;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.os.Build;
@@ -10,6 +11,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -49,10 +51,16 @@ public class MainActivity extends Activity {
      */
     public static final String ICS_URL = "YOUR_PUBLIC_CALENDAR_ICS_URL";
 
-    /** Lebanon, TN — default weather location for the kiosk. */
-    private static final double DEFAULT_LAT = 36.2081;
-    private static final double DEFAULT_LON = -86.2911;
-    private static final String DEFAULT_LOCATION_LABEL = "Lebanon, TN";
+    /** Nashville, TN — default weather location for the kiosk. */
+    private static final double DEFAULT_LAT = 36.1627;
+    private static final double DEFAULT_LON = -86.7816;
+    private static final String DEFAULT_LOCATION_LABEL = "Nashville, TN";
+
+    private static final String PREFS_NAME = "calendarkiosk";
+    private static final String PREF_WEATHER_ZIP = "weather_zip";
+    private static final String PREF_WEATHER_LAT = "weather_lat";
+    private static final String PREF_WEATHER_LON = "weather_lon";
+    private static final String PREF_WEATHER_LABEL = "weather_label";
 
     private static final String CHROME_UA =
             "Mozilla/5.0 (Linux; Android 4.4.2; DMTAB-NV24A-US) "
@@ -65,6 +73,11 @@ public class MainActivity extends Activity {
     private WebView webView;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean pageReady;
+    private double weatherLat = DEFAULT_LAT;
+    private double weatherLon = DEFAULT_LON;
+    private String weatherLabel = DEFAULT_LOCATION_LABEL;
+    private String weatherZip = "";
+    private String weatherStatusMessage = "";
     private final Runnable refreshRunnable = new Runnable() {
         @Override
         public void run() {
@@ -83,6 +96,7 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         applyImmersive();
+        loadWeatherPrefs();
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#1a2332"));
@@ -126,6 +140,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        webView.addJavascriptInterface(new WeatherBridge(), "Kiosk");
 
         setContentView(webView);
         showStatusHtml("Family Calendar", "Loading calendar…", false);
@@ -150,10 +165,10 @@ public class MainActivity extends Activity {
                     String ics = unfoldIcs(fetchText(ICS_URL, "text/calendar, text/plain, */*"));
                     List<CalEvent> events = parseIcs(ics);
                     try {
-                        // Wall kiosk: always Lebanon, TN (not device GPS).
-                        weather = fetchWeather(DEFAULT_LAT, DEFAULT_LON);
+                        // Wall kiosk: Nashville default or persisted ZIP → lat/lon (not device GPS).
+                        weather = fetchWeather(weatherLat, weatherLon, weatherLabel);
                     } catch (Exception weatherErr) {
-                        weather = Weather.unavailable(weatherErr);
+                        weather = Weather.unavailable(weatherErr, weatherLabel);
                     }
                     html = renderWeekHtml(events, weather);
                 } catch (Exception e) {
@@ -197,7 +212,118 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private Weather fetchWeather(double lat, double lon) throws Exception {
+    private void loadWeatherPrefs() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        weatherZip = prefs.getString(PREF_WEATHER_ZIP, "");
+        if (weatherZip == null) {
+            weatherZip = "";
+        }
+        if (weatherZip.length() == 5 && prefs.contains(PREF_WEATHER_LAT)) {
+            weatherLat = Double.longBitsToDouble(
+                    prefs.getLong(PREF_WEATHER_LAT, Double.doubleToLongBits(DEFAULT_LAT)));
+            weatherLon = Double.longBitsToDouble(
+                    prefs.getLong(PREF_WEATHER_LON, Double.doubleToLongBits(DEFAULT_LON)));
+            String label = prefs.getString(PREF_WEATHER_LABEL, DEFAULT_LOCATION_LABEL);
+            weatherLabel = label != null && label.length() > 0 ? label : DEFAULT_LOCATION_LABEL;
+        } else {
+            weatherLat = DEFAULT_LAT;
+            weatherLon = DEFAULT_LON;
+            weatherLabel = DEFAULT_LOCATION_LABEL;
+            weatherZip = "";
+        }
+    }
+
+    private void saveWeatherPrefs(String zip, double lat, double lon, String label) {
+        weatherZip = zip != null ? zip : "";
+        weatherLat = lat;
+        weatherLon = lon;
+        weatherLabel = label != null && label.length() > 0 ? label : DEFAULT_LOCATION_LABEL;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(PREF_WEATHER_ZIP, weatherZip)
+                .putLong(PREF_WEATHER_LAT, Double.doubleToLongBits(weatherLat))
+                .putLong(PREF_WEATHER_LON, Double.doubleToLongBits(weatherLon))
+                .putString(PREF_WEATHER_LABEL, weatherLabel)
+                .commit();
+    }
+
+    private void clearWeatherPrefs() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().clear().commit();
+        weatherZip = "";
+        weatherLat = DEFAULT_LAT;
+        weatherLon = DEFAULT_LON;
+        weatherLabel = DEFAULT_LOCATION_LABEL;
+    }
+
+    /**
+     * US ZIP → lat/lon via zippopotam.us over HTTP (KitKat-safe; no TLS).
+     * Open-Meteo geocoding HTTP is a fallback.
+     */
+    private GeoResult geocodeUsZip(String zip) throws Exception {
+        if (zip == null) {
+            throw new Exception("ZIP required");
+        }
+        String digits = zip.replaceAll("[^0-9]", "");
+        if (digits.length() != 5) {
+            throw new Exception("Enter a 5-digit US ZIP");
+        }
+        try {
+            String json = fetchText(
+                    "http://api.zippopotam.us/us/" + digits,
+                    "application/json");
+            String place = extractJsonString(json, "place name");
+            String state = extractJsonString(json, "state abbreviation");
+            double lat = extractDouble(json, "\"latitude\":\\s*\"([0-9.+-]+)\"");
+            double lon = extractDouble(json, "\"longitude\":\\s*\"([0-9.+-]+)\"");
+            String label = place;
+            if (state != null && state.length() > 0) {
+                label = place + ", " + state;
+            }
+            return new GeoResult(digits, lat, lon, label);
+        } catch (Exception zippoErr) {
+            // Fallback: Open-Meteo geocoding accepts ZIP-like names over HTTP.
+            String json = fetchText(
+                    "http://geocoding-api.open-meteo.com/v1/search?name="
+                            + digits
+                            + "&count=1&countryCode=US&format=json",
+                    "application/json");
+            if (json.indexOf("\"results\"") < 0 || json.indexOf("\"latitude\"") < 0) {
+                throw new Exception("ZIP not found (" + digits + ")");
+            }
+            double lat = extractDouble(json, "\"latitude\":([0-9.+-]+)");
+            double lon = extractDouble(json, "\"longitude\":([0-9.+-]+)");
+            String name = extractJsonString(json, "name");
+            String admin = null;
+            try {
+                admin = extractJsonString(json, "admin1");
+            } catch (Exception ignored) {
+                // optional
+            }
+            String label = name != null ? name : ("ZIP " + digits);
+            if (admin != null && admin.length() > 0) {
+                // Prefer short state if present as "Tennessee" → still fine for kiosk.
+                label = name + ", " + abbreviateUsState(admin);
+            }
+            return new GeoResult(digits, lat, lon, label);
+        }
+    }
+
+    private static String abbreviateUsState(String admin1) {
+        if ("Tennessee".equalsIgnoreCase(admin1)) {
+            return "TN";
+        }
+        return admin1;
+    }
+
+    private static String extractJsonString(String json, String key) throws Exception {
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+        if (!m.find()) {
+            throw new Exception("Missing string " + key);
+        }
+        return m.group(1);
+    }
+
+    private Weather fetchWeather(double lat, double lon, String locationLabel) throws Exception {
         // KitKat stock SSL cannot handshake with modern HTTPS CDNs.
         // Open-Meteo still serves the forecast API over cleartext HTTP.
         String url = "http://api.open-meteo.com/v1/forecast"
@@ -212,7 +338,7 @@ public class MainActivity extends Activity {
         Weather w = new Weather();
         w.lat = lat;
         w.lon = lon;
-        w.locationLabel = DEFAULT_LOCATION_LABEL;
+        w.locationLabel = locationLabel != null ? locationLabel : DEFAULT_LOCATION_LABEL;
         w.tempF = extractDouble(json, "\"temperature_2m\":([0-9.+-]+)");
         // First weather_code in the payload is under "current".
         w.weatherCode = (int) extractDouble(json, "\"weather_code\":([0-9]+)");
@@ -590,8 +716,26 @@ public class MainActivity extends Activity {
         sb.append("vertical-align:middle;}");
         sb.append(".weather .pane .cond{font-size:26px;margin:12px 0 8px;}");
         sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
-        sb.append(".weather .loc{font-size:15px;opacity:.55;margin-top:20px;}");
-        sb.append("</style></head><body><div class='wrap'><div class='main'><div class='main-inner'>");
+        sb.append(".weather .loc-row{margin-top:20px;}");
+        sb.append(".weather .loc{font-size:15px;opacity:.55;display:inline;}");
+        sb.append(".weather .zip-form{display:inline-block;margin-left:14px;vertical-align:middle;}");
+        sb.append(".weather .zip-form input{width:78px;font-size:16px;padding:8px 10px;");
+        sb.append("border:1px solid #3a4a5c;border-radius:8px;background:#1a2332;color:#e8eef5;}");
+        sb.append(".weather .zip-form button{font-size:16px;padding:8px 14px;margin-left:6px;");
+        sb.append("border:0;border-radius:8px;background:#2c3e55;color:#e8eef5;}");
+        sb.append(".weather .zip-form a{font-size:14px;margin-left:10px;color:#8ab4f8;text-decoration:none;}");
+        sb.append(".weather .zip-msg{font-size:14px;color:#ff8a80;margin-top:8px;}");
+        sb.append("</style>");
+        sb.append("<script>");
+        sb.append("function applyZip(){");
+        sb.append("var el=document.getElementById('zip');");
+        sb.append("if(!el||!window.Kiosk){return false;}");
+        sb.append("var z=(el.value||'').replace(/\\D/g,'');");
+        sb.append("if(z.length!==5){alert('Enter a 5-digit US ZIP');return false;}");
+        sb.append("Kiosk.setWeatherZip(z);return false;}");
+        sb.append("function resetZip(){if(window.Kiosk){Kiosk.resetWeatherLocation();}return false;}");
+        sb.append("</script>");
+        sb.append("</head><body><div class='wrap'><div class='main'><div class='main-inner'>");
         sb.append("<h1>Family Calendar</h1>");
         sb.append("<div class='meta'>Next 7 days · ")
                 .append(escape(dayFmt.format(rangeStart.getTime())))
@@ -657,10 +801,13 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
-    private static String renderWeatherHtml(Weather weather) {
+    private String renderWeatherHtml(Weather weather) {
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='weather'><div class='weather-inner'>");
         sb.append("<div class='label'>Local Weather</div>");
+        String label = weather != null && weather.locationLabel != null
+                ? weather.locationLabel
+                : weatherLabel;
         if (weather == null || !weather.ok) {
             String msg = "Unavailable";
             if (weather != null && weather.error != null && weather.error.length() > 0) {
@@ -671,9 +818,7 @@ public class MainActivity extends Activity {
             sb.append("<div class='pane'><div class='cond'>")
                     .append(escape(msg))
                     .append("</div></div>");
-            sb.append("<div class='loc'>")
-                    .append(escape(DEFAULT_LOCATION_LABEL))
-                    .append(" · Open-Meteo</div>");
+            sb.append(renderZipControls(label));
             sb.append("</div></div>");
             return sb.toString();
         }
@@ -720,11 +865,32 @@ public class MainActivity extends Activity {
         sb.append("</div>");
 
         sb.append("</div>");
-        sb.append("<div class='loc'>")
-                .append(escape(weather.locationLabel != null
-                        ? weather.locationLabel
-                        : DEFAULT_LOCATION_LABEL))
-                .append(" · Open-Meteo</div></div></div>");
+        sb.append(renderZipControls(label));
+        sb.append("</div></div>");
+        return sb.toString();
+    }
+
+    private String renderZipControls(String label) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div class='loc-row'><span class='loc'>")
+                .append(escape(label))
+                .append(" · Open-Meteo</span>");
+        sb.append("<form class='zip-form' onsubmit='return applyZip()'>");
+        sb.append("<input id='zip' type='tel' maxlength='5' inputmode='numeric' pattern='[0-9]*'");
+        sb.append(" placeholder='ZIP' value='")
+                .append(escape(weatherZip))
+                .append("'/>");
+        sb.append("<button type='submit'>Set</button>");
+        if (weatherZip != null && weatherZip.length() == 5) {
+            sb.append("<a href='#' onclick='return resetZip()'>Nashville</a>");
+        }
+        sb.append("</form>");
+        if (weatherStatusMessage != null && weatherStatusMessage.length() > 0) {
+            sb.append("<div class='zip-msg'>")
+                    .append(escape(weatherStatusMessage))
+                    .append("</div>");
+        }
+        sb.append("</div>");
         return sb.toString();
     }
 
@@ -841,13 +1007,77 @@ public class MainActivity extends Activity {
         String error;
         DayForecast[] daily = new DayForecast[0];
 
-        static Weather unavailable(Exception e) {
+        static Weather unavailable(Exception e, String locationLabel) {
             Weather w = new Weather();
             w.ok = false;
-            w.locationLabel = DEFAULT_LOCATION_LABEL;
+            w.locationLabel = locationLabel != null ? locationLabel : DEFAULT_LOCATION_LABEL;
             w.error = e != null ? String.valueOf(e.getMessage()) : "Unavailable";
             w.daily = new DayForecast[0];
             return w;
+        }
+    }
+
+    private static class GeoResult {
+        final String zip;
+        final double lat;
+        final double lon;
+        final String label;
+
+        GeoResult(String zip, double lat, double lon, String label) {
+            this.zip = zip;
+            this.lat = lat;
+            this.lon = lon;
+            this.label = label;
+        }
+    }
+
+    private class WeatherBridge {
+        @JavascriptInterface
+        public void setWeatherZip(String zip) {
+            final String requested = zip;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        GeoResult geo = geocodeUsZip(requested);
+                        saveWeatherPrefs(geo.zip, geo.lat, geo.lon, geo.label);
+                        weatherStatusMessage = "";
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                showStatusHtml(
+                                        "Updating weather",
+                                        "Loading forecast for " + geo.label + "…",
+                                        false);
+                                loadCalendar();
+                            }
+                        });
+                    } catch (Exception e) {
+                        final String msg = e.getMessage() != null
+                                ? e.getMessage()
+                                : String.valueOf(e);
+                        weatherStatusMessage = msg;
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                loadCalendar();
+                            }
+                        });
+                    }
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void resetWeatherLocation() {
+            clearWeatherPrefs();
+            weatherStatusMessage = "";
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    loadCalendar();
+                }
+            });
         }
     }
 }
