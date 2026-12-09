@@ -1,0 +1,853 @@
+package com.taylormatson.calendarkiosk;
+
+import android.app.Activity;
+import android.content.pm.ActivityInfo;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+import javax.net.ssl.HttpsURLConnection;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Fullscreen KitKat kiosk (portrait): ICS rolling 7-day calendar + Open-Meteo
+ * weather strip. System WebView cannot run modern Calendar embed JS.
+ */
+public class MainActivity extends Activity {
+
+    /**
+     * Public Google Calendar ICS URL. Must be set before building.
+     * Format: https://calendar.google.com/calendar/ical/<CALENDAR_ID>%40group.calendar.google.com/public/basic.ics
+     * Calendar sharing must be public; private calendars will not load.
+     */
+    public static final String ICS_URL = "YOUR_PUBLIC_CALENDAR_ICS_URL";
+
+    /** Lebanon, TN — default weather location for the kiosk. */
+    private static final double DEFAULT_LAT = 36.2081;
+    private static final double DEFAULT_LON = -86.2911;
+    private static final String DEFAULT_LOCATION_LABEL = "Lebanon, TN";
+
+    private static final String CHROME_UA =
+            "Mozilla/5.0 (Linux; Android 4.4.2; DMTAB-NV24A-US) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    + "Chrome/40.0.2214.109 Safari/537.36";
+
+    private static final long REFRESH_MS = 6L * 60L * 60L * 1000L;
+    private static final long PAGE_WAIT_MS = 1500L;
+
+    private WebView webView;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean pageReady;
+    private final Runnable refreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            loadCalendar();
+            handler.postDelayed(this, REFRESH_MS);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Tls12SocketFactory.installDefault();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        applyImmersive();
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(Color.parseColor("#1a2332"));
+        // Tegra / KitKat WebView often hits "nativeOnDraw failed; clearing to background"
+        // with hardware layers — software layer keeps the calendar visible.
+        webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setSupportZoom(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setUserAgentString(CHROME_UA);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+            settings.setAllowFileAccessFromFileURLs(true);
+            settings.setAllowUniversalAccessFromFileURLs(true);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
+
+        webView.clearCache(true);
+        webView.clearHistory();
+        webView.clearFormData();
+
+        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                applyImmersive();
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return true;
+            }
+        });
+
+        setContentView(webView);
+        showStatusHtml("Family Calendar", "Loading calendar…", false);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                loadCalendar();
+            }
+        }, PAGE_WAIT_MS);
+        handler.postDelayed(refreshRunnable, REFRESH_MS);
+    }
+
+    private void loadCalendar() {
+        pageReady = false;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Weather weather = null;
+                Exception calendarError = null;
+                String html = null;
+                try {
+                    String ics = unfoldIcs(fetchText(ICS_URL, "text/calendar, text/plain, */*"));
+                    List<CalEvent> events = parseIcs(ics);
+                    try {
+                        // Wall kiosk: always Lebanon, TN (not device GPS).
+                        weather = fetchWeather(DEFAULT_LAT, DEFAULT_LON);
+                    } catch (Exception weatherErr) {
+                        weather = Weather.unavailable(weatherErr);
+                    }
+                    html = renderWeekHtml(events, weather);
+                } catch (Exception e) {
+                    calendarError = e;
+                }
+
+                final Exception err = calendarError;
+                final String outHtml = html;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (err != null) {
+                            showStatusHtml(
+                                    "Calendar load failed",
+                                    escape(String.valueOf(err)),
+                                    true);
+                            return;
+                        }
+                        try {
+                            File out = writeHtmlFile(outHtml);
+                            webView.clearCache(true);
+                            webView.loadUrl("file://" + out.getAbsolutePath());
+                            handler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!pageReady && webView != null) {
+                                        webView.reload();
+                                    }
+                                    applyImmersive();
+                                }
+                            }, PAGE_WAIT_MS);
+                        } catch (Exception writeErr) {
+                            showStatusHtml(
+                                    "Calendar load failed",
+                                    escape(String.valueOf(writeErr)),
+                                    true);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private Weather fetchWeather(double lat, double lon) throws Exception {
+        // KitKat stock SSL cannot handshake with modern HTTPS CDNs.
+        // Open-Meteo still serves the forecast API over cleartext HTTP.
+        String url = "http://api.open-meteo.com/v1/forecast"
+                + "?latitude=" + lat
+                + "&longitude=" + lon
+                + "&current=temperature_2m,weather_code"
+                + "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+                + "&temperature_unit=fahrenheit"
+                + "&timezone=America%2FChicago"
+                + "&forecast_days=7";
+        String json = fetchText(url, "application/json");
+        Weather w = new Weather();
+        w.lat = lat;
+        w.lon = lon;
+        w.locationLabel = DEFAULT_LOCATION_LABEL;
+        w.tempF = extractDouble(json, "\"temperature_2m\":([0-9.+-]+)");
+        // First weather_code in the payload is under "current".
+        w.weatherCode = (int) extractDouble(json, "\"weather_code\":([0-9]+)");
+        w.condition = weatherCodeLabel(w.weatherCode);
+        w.daily = parseDailyForecast(json);
+        if (w.daily.length > 0) {
+            w.highF = w.daily[0].highF;
+            w.lowF = w.daily[0].lowF;
+        } else {
+            w.highF = extractDouble(json, "\"temperature_2m_max\":\\[([0-9.+-]+)");
+            w.lowF = extractDouble(json, "\"temperature_2m_min\":\\[([0-9.+-]+)");
+        }
+        w.ok = true;
+        return w;
+    }
+
+    private static DayForecast[] parseDailyForecast(String json) throws Exception {
+        int dailyIdx = json.indexOf("\"daily\"");
+        if (dailyIdx < 0) {
+            return new DayForecast[0];
+        }
+        String daily = json.substring(dailyIdx);
+        String[] dates = extractStringArray(daily, "time");
+        double[] codes = extractNumberArray(daily, "weather_code");
+        double[] highs = extractNumberArray(daily, "temperature_2m_max");
+        double[] lows = extractNumberArray(daily, "temperature_2m_min");
+        int n = Math.min(dates.length, Math.min(codes.length, Math.min(highs.length, lows.length)));
+        DayForecast[] out = new DayForecast[n];
+        for (int i = 0; i < n; i++) {
+            DayForecast d = new DayForecast();
+            d.dateKey = dates[i];
+            d.weatherCode = (int) codes[i];
+            d.highF = highs[i];
+            d.lowF = lows[i];
+            d.condition = weatherCodeLabel(d.weatherCode);
+            d.icon = weatherCodeIcon(d.weatherCode);
+            out[i] = d;
+        }
+        return out;
+    }
+
+    private static String[] extractStringArray(String json, String key) throws Exception {
+        Matcher m = Pattern.compile("\"" + key + "\":\\[([^\\]]*)]").matcher(json);
+        if (!m.find()) {
+            throw new Exception("Missing string array " + key);
+        }
+        String raw = m.group(1).trim();
+        if (raw.length() == 0) {
+            return new String[0];
+        }
+        String[] parts = raw.split(",");
+        String[] out = new String[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            out[i] = parts[i].trim().replace("\"", "");
+        }
+        return out;
+    }
+
+    private static double[] extractNumberArray(String json, String key) throws Exception {
+        Matcher m = Pattern.compile("\"" + key + "\":\\[([^\\]]*)]").matcher(json);
+        if (!m.find()) {
+            throw new Exception("Missing number array " + key);
+        }
+        String raw = m.group(1).trim();
+        if (raw.length() == 0) {
+            return new double[0];
+        }
+        String[] parts = raw.split(",");
+        double[] out = new double[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            out[i] = Double.parseDouble(parts[i].trim());
+        }
+        return out;
+    }
+
+    private static double extractDouble(String json, String regex) throws Exception {
+        Matcher m = Pattern.compile(regex).matcher(json);
+        if (!m.find()) {
+            throw new Exception("Missing field matching " + regex);
+        }
+        return Double.parseDouble(m.group(1));
+    }
+
+    private static String weatherCodeLabel(int code) {
+        if (code == 0) {
+            return "Clear";
+        }
+        if (code == 1) {
+            return "Mostly clear";
+        }
+        if (code == 2) {
+            return "Partly cloudy";
+        }
+        if (code == 3) {
+            return "Overcast";
+        }
+        if (code == 45 || code == 48) {
+            return "Fog";
+        }
+        if (code >= 51 && code <= 57) {
+            return "Drizzle";
+        }
+        if (code >= 61 && code <= 67) {
+            return "Rain";
+        }
+        if (code >= 71 && code <= 77) {
+            return "Snow";
+        }
+        if (code >= 80 && code <= 82) {
+            return "Showers";
+        }
+        if (code == 85 || code == 86) {
+            return "Snow showers";
+        }
+        if (code >= 95 && code <= 99) {
+            return "Thunderstorm";
+        }
+        return "Weather";
+    }
+
+    /** Compact BMP glyphs that render on KitKat WebView (avoid color emoji). */
+    private static String weatherCodeIcon(int code) {
+        if (code == 0 || code == 1) {
+            return "&#9728;"; // ☀
+        }
+        if (code == 2) {
+            return "&#9925;"; // ⛅
+        }
+        if (code == 3) {
+            return "&#9729;"; // ☁
+        }
+        if (code == 45 || code == 48) {
+            return "&#9776;"; // ☰ fog-ish
+        }
+        if (code >= 51 && code <= 67) {
+            return "&#9748;"; // ☂
+        }
+        if (code >= 71 && code <= 77) {
+            return "&#10052;"; // ❄
+        }
+        if (code >= 80 && code <= 82) {
+            return "&#9748;"; // ☂
+        }
+        if (code == 85 || code == 86) {
+            return "&#10052;"; // ❄
+        }
+        if (code >= 95 && code <= 99) {
+            return "&#9889;"; // ⚡
+        }
+        return "&#9729;";
+    }
+
+    private static DayForecast findDaily(Weather weather, Calendar day, TimeZone tz) {
+        if (weather == null || weather.daily == null) {
+            return null;
+        }
+        SimpleDateFormat keyFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        keyFmt.setTimeZone(tz);
+        String key = keyFmt.format(day.getTime());
+        for (int i = 0; i < weather.daily.length; i++) {
+            if (key.equals(weather.daily[i].dateKey)) {
+                return weather.daily[i];
+            }
+        }
+        return null;
+    }
+
+    private File writeHtmlFile(String html) throws Exception {
+        File dir = getCacheDir();
+        File out = new File(dir, "week.html");
+        OutputStreamWriter writer = new OutputStreamWriter(
+                new FileOutputStream(out), "UTF-8");
+        writer.write(html);
+        writer.close();
+        return out;
+    }
+
+    private void showStatusHtml(String title, String body, boolean error) {
+        String color = error ? "#ff8a80" : "#e8eef5";
+        String html = "<!DOCTYPE html><html><head><meta charset='utf-8'/>"
+                + "<meta name='viewport' content='width=device-width, initial-scale=1'/>"
+                + "<style>html,body{margin:0;padding:32px;background:#1a2332;color:"
+                + color + ";font-family:sans-serif;}h1{font-size:28px;}"
+                + "p,pre{font-size:18px;line-height:1.4;white-space:pre-wrap;}</style>"
+                + "</head><body><h1>" + escape(title) + "</h1><p>"
+                + body + "</p></body></html>";
+        try {
+            File out = writeHtmlFile(html);
+            webView.loadUrl("file://" + out.getAbsolutePath());
+        } catch (Exception e) {
+            webView.loadDataWithBaseURL(
+                    "file:///android_asset/",
+                    html,
+                    "text/html",
+                    "UTF-8",
+                    null);
+        }
+    }
+
+    private static String fetchText(String urlStr, String accept) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        if (conn instanceof HttpsURLConnection) {
+            // Ensure this connection uses the TLS 1.2-enabled factory (KitKat).
+            ((HttpsURLConnection) conn).setSSLSocketFactory(
+                    HttpsURLConnection.getDefaultSSLSocketFactory());
+        }
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(30000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent", CHROME_UA);
+        conn.setRequestProperty("Accept", accept);
+        int code = conn.getResponseCode();
+        if (code >= 400) {
+            throw new Exception("HTTP " + code + " for " + urlStr);
+        }
+        BufferedReader reader = new BufferedReader(
+                new InputStreamReader(conn.getInputStream(), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            sb.append(line).append('\n');
+        }
+        reader.close();
+        conn.disconnect();
+        return sb.toString();
+    }
+
+    /** RFC 5545 line unfolding. */
+    private static String unfoldIcs(String raw) {
+        return raw.replaceAll("\r\n[ \t]", "").replaceAll("\n[ \t]", "");
+    }
+
+    private static List<CalEvent> parseIcs(String ics) {
+        List<CalEvent> out = new ArrayList<CalEvent>();
+        String[] blocks = ics.split("BEGIN:VEVENT");
+        for (int i = 1; i < blocks.length; i++) {
+            String block = blocks[i];
+            int end = block.indexOf("END:VEVENT");
+            if (end >= 0) {
+                block = block.substring(0, end);
+            }
+            String summary = findField(block, "SUMMARY");
+            String dtStart = findField(block, "DTSTART");
+            String dtEnd = findField(block, "DTEND");
+            if (dtStart == null) {
+                continue;
+            }
+            CalEvent ev = new CalEvent();
+            ev.title = summary != null ? unescapeIcs(summary) : "(no title)";
+            ev.start = parseIcsDate(dtStart);
+            ev.end = dtEnd != null ? parseIcsDate(dtEnd) : null;
+            ev.allDay = dtStart.length() == 8 || dtStart.contains("VALUE=DATE");
+            if (ev.start != null) {
+                out.add(ev);
+            }
+        }
+        Collections.sort(out, new Comparator<CalEvent>() {
+            @Override
+            public int compare(CalEvent a, CalEvent b) {
+                return a.start.compareTo(b.start);
+            }
+        });
+        return out;
+    }
+
+    private static String findField(String block, String name) {
+        Pattern p = Pattern.compile("(?m)^" + name + "(?:;[^:]*)?:(.*)$");
+        Matcher m = p.matcher(block);
+        if (m.find()) {
+            return m.group(1).trim();
+        }
+        return null;
+    }
+
+    private static String unescapeIcs(String s) {
+        return s.replace("\\n", " ")
+                .replace("\\,", ",")
+                .replace("\\;", ";")
+                .replace("\\\\", "\\");
+    }
+
+    private static Date parseIcsDate(String raw) {
+        try {
+            String value = raw;
+            TimeZone tz = TimeZone.getTimeZone("America/Chicago");
+            int colon = value.lastIndexOf(':');
+            if (colon >= 0) {
+                String params = value.substring(0, colon);
+                value = value.substring(colon + 1);
+                Matcher tzid = Pattern.compile("TZID=([^;:]+)").matcher(params);
+                if (tzid.find()) {
+                    tz = TimeZone.getTimeZone(tzid.group(1));
+                }
+            }
+            boolean utc = raw.endsWith("Z") || value.endsWith("Z");
+            value = value.replace("Z", "");
+            SimpleDateFormat fmt;
+            if (value.length() == 8) {
+                fmt = new SimpleDateFormat("yyyyMMdd", Locale.US);
+            } else {
+                fmt = new SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US);
+            }
+            if (utc) {
+                fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+            } else {
+                fmt.setTimeZone(tz);
+            }
+            int len = Math.min(value.length(), value.length() >= 15 ? 15 : value.length());
+            return fmt.parse(value.substring(0, len));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String renderWeekHtml(List<CalEvent> events, Weather weather) {
+        TimeZone chicago = TimeZone.getTimeZone("America/Chicago");
+        Calendar now = Calendar.getInstance(chicago);
+
+        Calendar rangeStart = (Calendar) now.clone();
+        rangeStart.set(Calendar.HOUR_OF_DAY, 0);
+        rangeStart.set(Calendar.MINUTE, 0);
+        rangeStart.set(Calendar.SECOND, 0);
+        rangeStart.set(Calendar.MILLISECOND, 0);
+
+        SimpleDateFormat dayFmt = new SimpleDateFormat("EEEE M/d", Locale.US);
+        dayFmt.setTimeZone(chicago);
+        SimpleDateFormat timeFmt = new SimpleDateFormat("h:mm a", Locale.US);
+        timeFmt.setTimeZone(chicago);
+        SimpleDateFormat stampFmt = new SimpleDateFormat("MMM d, yyyy h:mm a z", Locale.US);
+        stampFmt.setTimeZone(chicago);
+
+        Calendar rangeEnd = (Calendar) rangeStart.clone();
+        rangeEnd.add(Calendar.DAY_OF_MONTH, 6);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("<!DOCTYPE html><html><head><meta charset='utf-8'/>");
+        sb.append("<meta name='viewport' content='width=device-width, initial-scale=1'/>");
+        sb.append("<style>");
+        // Fill viewport: calendar on top, weather expands into leftover space (KitKat-safe table layout).
+        sb.append("html,body{margin:0;padding:0;height:100%;background:#1a2332;color:#e8eef5;");
+        sb.append("font-family:sans-serif;}");
+        sb.append(".wrap{display:table;width:100%;height:100%;table-layout:fixed;}");
+        sb.append(".main{display:table-row;}");
+        sb.append(".main-inner{display:table-cell;vertical-align:top;}");
+        sb.append(".weather{display:table-row;height:100%;}");
+        sb.append(".weather-inner{display:table-cell;vertical-align:middle;");
+        sb.append("border-top:1px solid #2a3540;background:#152032;padding:36px 28px 40px;}");
+        sb.append("h1{font-size:32px;margin:20px 20px 6px;font-weight:600;}");
+        sb.append(".meta{margin:0 20px 16px;opacity:.7;font-size:15px;}");
+        sb.append(".days{padding-bottom:4px;}");
+        sb.append(".day{padding:12px 20px;border-top:1px solid #2a3540;}");
+        sb.append(".day.today{background:#243552;}");
+        sb.append(".day-head{display:table;width:100%;margin:0 0 8px;}");
+        sb.append(".day-head h3{display:table-cell;vertical-align:middle;margin:0;");
+        sb.append("font-size:18px;color:#8ab4f8;}");
+        sb.append(".day-wx{display:table-cell;vertical-align:middle;text-align:right;");
+        sb.append("white-space:nowrap;padding-left:12px;}");
+        sb.append(".day-wx .ico{font-size:22px;margin-right:8px;color:#e8eef5;}");
+        sb.append(".day-wx .hl{font-size:14px;opacity:.75;}");
+        sb.append(".ev{background:#2c3e55;border-radius:10px;padding:10px 12px;margin:0 0 8px;}");
+        sb.append(".ev .t{font-size:13px;color:#9aa0a6;margin-bottom:4px;}");
+        sb.append(".ev .s{font-size:16px;line-height:1.3;}");
+        sb.append(".empty{opacity:.45;font-size:14px;}");
+        // Match Family Calendar h1: same size/weight/typeface (not the small uppercase label).
+        sb.append(".weather .label{font-size:32px;margin:0 0 16px;font-weight:600;");
+        sb.append("color:#e8eef5;letter-spacing:normal;text-transform:none;}");
+        sb.append(".weather .split{display:table;width:100%;table-layout:fixed;}");
+        sb.append(".weather .pane{display:table-cell;vertical-align:middle;width:50%;");
+        sb.append("padding:8px 16px;}");
+        sb.append(".weather .pane + .pane{border-left:1px solid #2a3540;}");
+        sb.append(".weather .pane .when{font-size:16px;letter-spacing:.04em;text-transform:uppercase;");
+        sb.append("color:#8ab4f8;margin:0 0 10px;}");
+        sb.append(".weather .pane .ico{font-size:36px;margin-right:10px;vertical-align:middle;}");
+        sb.append(".weather .pane .temp{font-size:84px;font-weight:600;line-height:1;");
+        sb.append("vertical-align:middle;}");
+        sb.append(".weather .pane .cond{font-size:26px;margin:12px 0 8px;}");
+        sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
+        sb.append(".weather .loc{font-size:15px;opacity:.55;margin-top:20px;}");
+        sb.append("</style></head><body><div class='wrap'><div class='main'><div class='main-inner'>");
+        sb.append("<h1>Family Calendar</h1>");
+        sb.append("<div class='meta'>Next 7 days · ")
+                .append(escape(dayFmt.format(rangeStart.getTime())))
+                .append(" – ")
+                .append(escape(dayFmt.format(rangeEnd.getTime())));
+        sb.append(" · America/Chicago · updated ")
+                .append(escape(stampFmt.format(new Date())));
+        sb.append("</div><div class='days'>");
+
+        for (int d = 0; d < 7; d++) {
+            Calendar day = (Calendar) rangeStart.clone();
+            day.add(Calendar.DAY_OF_MONTH, d);
+            Calendar next = (Calendar) day.clone();
+            next.add(Calendar.DAY_OF_MONTH, 1);
+            boolean today = sameDay(day, now);
+            sb.append("<div class='day").append(today ? " today" : "").append("'>");
+            sb.append("<div class='day-head'><h3>")
+                    .append(escape(dayFmt.format(day.getTime())))
+                    .append("</h3>");
+            DayForecast dayWx = findDaily(weather, day, chicago);
+            if (dayWx != null) {
+                sb.append("<div class='day-wx'><span class='ico'>")
+                        .append(dayWx.icon)
+                        .append("</span><span class='hl'>H ")
+                        .append(Math.round(dayWx.highF))
+                        .append("° · L ")
+                        .append(Math.round(dayWx.lowF))
+                        .append("°</span></div>");
+            }
+            sb.append("</div>");
+            boolean any = false;
+            for (CalEvent ev : events) {
+                if (ev.start == null) {
+                    continue;
+                }
+                Date end = ev.end != null
+                        ? ev.end
+                        : new Date(ev.start.getTime() + 60L * 60L * 1000L);
+                if (ev.start.before(next.getTime()) && end.after(day.getTime())) {
+                    any = true;
+                    sb.append("<div class='ev'><div class='t'>");
+                    if (ev.allDay || isMidnightSpan(ev)) {
+                        sb.append("All day");
+                    } else {
+                        sb.append(escape(timeFmt.format(ev.start)));
+                        if (ev.end != null) {
+                            sb.append(" – ").append(escape(timeFmt.format(ev.end)));
+                        }
+                    }
+                    sb.append("</div><div class='s'>")
+                            .append(escape(ev.title))
+                            .append("</div></div>");
+                }
+            }
+            if (!any) {
+                sb.append("<div class='empty'>No events</div>");
+            }
+            sb.append("</div>");
+        }
+        sb.append("</div></div></div>");
+        sb.append(renderWeatherHtml(weather));
+        sb.append("</div></body></html>");
+        return sb.toString();
+    }
+
+    private static String renderWeatherHtml(Weather weather) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div class='weather'><div class='weather-inner'>");
+        sb.append("<div class='label'>Local Weather</div>");
+        if (weather == null || !weather.ok) {
+            String msg = "Unavailable";
+            if (weather != null && weather.error != null && weather.error.length() > 0) {
+                msg = weather.error.length() > 80
+                        ? weather.error.substring(0, 80) + "…"
+                        : weather.error;
+            }
+            sb.append("<div class='pane'><div class='cond'>")
+                    .append(escape(msg))
+                    .append("</div></div>");
+            sb.append("<div class='loc'>")
+                    .append(escape(DEFAULT_LOCATION_LABEL))
+                    .append(" · Open-Meteo</div>");
+            sb.append("</div></div>");
+            return sb.toString();
+        }
+
+        DayForecast today = weather.daily != null && weather.daily.length > 0
+                ? weather.daily[0] : null;
+        DayForecast tomorrow = weather.daily != null && weather.daily.length > 1
+                ? weather.daily[1] : null;
+
+        sb.append("<div class='split'>");
+        // Today — current temp + today's condition / H·L
+        sb.append("<div class='pane'>");
+        sb.append("<div class='when'>Today</div>");
+        sb.append("<div>");
+        if (today != null) {
+            sb.append("<span class='ico'>").append(today.icon).append("</span>");
+        } else {
+            sb.append("<span class='ico'>").append(weatherCodeIcon(weather.weatherCode))
+                    .append("</span>");
+        }
+        sb.append("<span class='temp'>").append(Math.round(weather.tempF)).append("°</span>");
+        sb.append("</div>");
+        sb.append("<div class='cond'>").append(escape(weather.condition)).append("</div>");
+        double todayHigh = today != null ? today.highF : weather.highF;
+        double todayLow = today != null ? today.lowF : weather.lowF;
+        sb.append("<div class='hl'>H ").append(Math.round(todayHigh))
+                .append("° · L ").append(Math.round(todayLow)).append("°</div>");
+        sb.append("</div>");
+
+        // Tomorrow — use daily high as headline temp (no “current” for future day)
+        sb.append("<div class='pane'>");
+        sb.append("<div class='when'>Tomorrow</div>");
+        if (tomorrow != null) {
+            sb.append("<div>");
+            sb.append("<span class='ico'>").append(tomorrow.icon).append("</span>");
+            sb.append("<span class='temp'>").append(Math.round(tomorrow.highF)).append("°</span>");
+            sb.append("</div>");
+            sb.append("<div class='cond'>").append(escape(tomorrow.condition)).append("</div>");
+            sb.append("<div class='hl'>H ").append(Math.round(tomorrow.highF))
+                    .append("° · L ").append(Math.round(tomorrow.lowF)).append("°</div>");
+        } else {
+            sb.append("<div class='cond'>Forecast unavailable</div>");
+        }
+        sb.append("</div>");
+
+        sb.append("</div>");
+        sb.append("<div class='loc'>")
+                .append(escape(weather.locationLabel != null
+                        ? weather.locationLabel
+                        : DEFAULT_LOCATION_LABEL))
+                .append(" · Open-Meteo</div></div></div>");
+        return sb.toString();
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean isMidnightSpan(CalEvent ev) {
+        if (ev.start == null) {
+            return false;
+        }
+        boolean startMid = ev.start.getHours() == 0 && ev.start.getMinutes() == 0;
+        if (!startMid) {
+            return false;
+        }
+        if (ev.end == null) {
+            return true;
+        }
+        return ev.end.getHours() == 0 && ev.end.getMinutes() == 0;
+    }
+
+    private static boolean sameDay(Calendar a, Calendar b) {
+        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
+                && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
+    }
+
+    private static String escape(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;");
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersive();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        applyImmersive();
+        if (webView != null) {
+            webView.onResume();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) {
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        // Stay in kiosk
+    }
+
+    private void applyImmersive() {
+        View decor = getWindow().getDecorView();
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+            flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        }
+        decor.setSystemUiVisibility(flags);
+    }
+
+    private static class CalEvent {
+        String title;
+        Date start;
+        Date end;
+        boolean allDay;
+    }
+
+    private static class DayForecast {
+        String dateKey;
+        int weatherCode;
+        double highF;
+        double lowF;
+        String condition;
+        String icon;
+    }
+
+    private static class Weather {
+        boolean ok;
+        double lat;
+        double lon;
+        String locationLabel;
+        double tempF;
+        double highF;
+        double lowF;
+        int weatherCode;
+        String condition;
+        String error;
+        DayForecast[] daily = new DayForecast[0];
+
+        static Weather unavailable(Exception e) {
+            Weather w = new Weather();
+            w.ok = false;
+            w.locationLabel = DEFAULT_LOCATION_LABEL;
+            w.error = e != null ? String.valueOf(e.getMessage()) : "Unavailable";
+            w.daily = new DayForecast[0];
+            return w;
+        }
+    }
+}
