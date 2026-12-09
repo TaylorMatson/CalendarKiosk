@@ -703,8 +703,18 @@ public class MainActivity extends Activity {
         sb.append(".ev .s{font-size:16px;line-height:1.3;}");
         sb.append(".empty{opacity:.45;font-size:14px;}");
         // Match Family Calendar h1: same size/weight/typeface (not the small uppercase label).
-        sb.append(".weather .label{font-size:32px;margin:0 0 16px;font-weight:600;");
-        sb.append("color:#e8eef5;letter-spacing:normal;text-transform:none;}");
+        sb.append(".weather .head{display:table;width:100%;table-layout:fixed;margin:0 0 10px;}");
+        sb.append(".weather .label{display:table-cell;vertical-align:middle;font-size:32px;");
+        sb.append("margin:0;font-weight:600;color:#e8eef5;letter-spacing:normal;text-transform:none;}");
+        sb.append(".weather .zip-form{display:table-cell;vertical-align:middle;text-align:right;");
+        sb.append("white-space:nowrap;padding-left:16px;}");
+        sb.append(".weather .zip-form input{width:78px;font-size:16px;padding:8px 10px;");
+        sb.append("border:1px solid #3a4a5c;border-radius:8px;background:#1a2332;color:#e8eef5;}");
+        sb.append(".weather .zip-form button{font-size:16px;padding:8px 14px;margin-left:6px;");
+        sb.append("border:0;border-radius:8px;background:#2c3e55;color:#e8eef5;}");
+        sb.append(".weather .zip-form a{font-size:14px;margin-left:10px;color:#8ab4f8;text-decoration:none;}");
+        sb.append(".weather .loc{font-size:15px;opacity:.55;margin:0 0 14px;}");
+        sb.append(".weather .zip-msg{font-size:14px;color:#ff8a80;margin:0 0 12px;}");
         sb.append(".weather .split{display:table;width:100%;table-layout:fixed;}");
         sb.append(".weather .pane{display:table-cell;vertical-align:middle;width:50%;");
         sb.append("padding:8px 16px;}");
@@ -716,15 +726,6 @@ public class MainActivity extends Activity {
         sb.append("vertical-align:middle;}");
         sb.append(".weather .pane .cond{font-size:26px;margin:12px 0 8px;}");
         sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
-        sb.append(".weather .loc-row{margin-top:20px;}");
-        sb.append(".weather .loc{font-size:15px;opacity:.55;display:inline;}");
-        sb.append(".weather .zip-form{display:inline-block;margin-left:14px;vertical-align:middle;}");
-        sb.append(".weather .zip-form input{width:78px;font-size:16px;padding:8px 10px;");
-        sb.append("border:1px solid #3a4a5c;border-radius:8px;background:#1a2332;color:#e8eef5;}");
-        sb.append(".weather .zip-form button{font-size:16px;padding:8px 14px;margin-left:6px;");
-        sb.append("border:0;border-radius:8px;background:#2c3e55;color:#e8eef5;}");
-        sb.append(".weather .zip-form a{font-size:14px;margin-left:10px;color:#8ab4f8;text-decoration:none;}");
-        sb.append(".weather .zip-msg{font-size:14px;color:#ff8a80;margin-top:8px;}");
         sb.append("</style>");
         sb.append("<script>");
         sb.append("function applyZip(){");
@@ -804,10 +805,19 @@ public class MainActivity extends Activity {
     private String renderWeatherHtml(Weather weather) {
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='weather'><div class='weather-inner'>");
-        sb.append("<div class='label'>Local Weather</div>");
         String label = weather != null && weather.locationLabel != null
                 ? weather.locationLabel
                 : weatherLabel;
+        // ZIP sits beside the Local Weather title (not buried under Today/Tomorrow).
+        sb.append(renderWeatherHead());
+        sb.append("<div class='loc'>")
+                .append(escape(label))
+                .append(" · Open-Meteo</div>");
+        if (weatherStatusMessage != null && weatherStatusMessage.length() > 0) {
+            sb.append("<div class='zip-msg'>")
+                    .append(escape(weatherStatusMessage))
+                    .append("</div>");
+        }
         if (weather == null || !weather.ok) {
             String msg = "Unavailable";
             if (weather != null && weather.error != null && weather.error.length() > 0) {
@@ -818,7 +828,6 @@ public class MainActivity extends Activity {
             sb.append("<div class='pane'><div class='cond'>")
                     .append(escape(msg))
                     .append("</div></div>");
-            sb.append(renderZipControls(label));
             sb.append("</div></div>");
             return sb.toString();
         }
@@ -865,16 +874,13 @@ public class MainActivity extends Activity {
         sb.append("</div>");
 
         sb.append("</div>");
-        sb.append(renderZipControls(label));
         sb.append("</div></div>");
         return sb.toString();
     }
 
-    private String renderZipControls(String label) {
+    private String renderWeatherHead() {
         StringBuilder sb = new StringBuilder();
-        sb.append("<div class='loc-row'><span class='loc'>")
-                .append(escape(label))
-                .append(" · Open-Meteo</span>");
+        sb.append("<div class='head'><div class='label'>Local Weather</div>");
         sb.append("<form class='zip-form' onsubmit='return applyZip()'>");
         sb.append("<input id='zip' type='tel' maxlength='5' inputmode='numeric' pattern='[0-9]*'");
         sb.append(" placeholder='ZIP' value='")
@@ -884,13 +890,7 @@ public class MainActivity extends Activity {
         if (weatherZip != null && weatherZip.length() == 5) {
             sb.append("<a href='#' onclick='return resetZip()'>Nashville</a>");
         }
-        sb.append("</form>");
-        if (weatherStatusMessage != null && weatherStatusMessage.length() > 0) {
-            sb.append("<div class='zip-msg'>")
-                    .append(escape(weatherStatusMessage))
-                    .append("</div>");
-        }
-        sb.append("</div>");
+        sb.append("</form></div>");
         return sb.toString();
     }
 
