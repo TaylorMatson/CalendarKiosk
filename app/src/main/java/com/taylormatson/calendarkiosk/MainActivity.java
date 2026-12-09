@@ -247,14 +247,6 @@ public class MainActivity extends Activity {
                 .commit();
     }
 
-    private void clearWeatherPrefs() {
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().clear().commit();
-        weatherZip = "";
-        weatherLat = DEFAULT_LAT;
-        weatherLon = DEFAULT_LON;
-        weatherLabel = DEFAULT_LOCATION_LABEL;
-    }
-
     /**
      * US ZIP → lat/lon via zippopotam.us over HTTP (KitKat-safe; no TLS).
      * Open-Meteo geocoding HTTP is a fallback.
@@ -712,7 +704,6 @@ public class MainActivity extends Activity {
         sb.append("border:1px solid #3a4a5c;border-radius:8px;background:#1a2332;color:#e8eef5;}");
         sb.append(".weather .zip-form button{font-size:16px;padding:8px 14px;margin-left:6px;");
         sb.append("border:0;border-radius:8px;background:#2c3e55;color:#e8eef5;}");
-        sb.append(".weather .zip-form a{font-size:14px;margin-left:10px;color:#8ab4f8;text-decoration:none;}");
         sb.append(".weather .loc{font-size:15px;opacity:.55;margin:0 0 14px;}");
         sb.append(".weather .zip-msg{font-size:14px;color:#ff8a80;margin:0 0 12px;}");
         sb.append(".weather .split{display:table;width:100%;table-layout:fixed;}");
@@ -734,7 +725,6 @@ public class MainActivity extends Activity {
         sb.append("var z=(el.value||'').replace(/\\D/g,'');");
         sb.append("if(z.length!==5){alert('Enter a 5-digit US ZIP');return false;}");
         sb.append("Kiosk.setWeatherZip(z);return false;}");
-        sb.append("function resetZip(){if(window.Kiosk){Kiosk.resetWeatherLocation();}return false;}");
         sb.append("</script>");
         sb.append("</head><body><div class='wrap'><div class='main'><div class='main-inner'>");
         sb.append("<h1>Family Calendar</h1>");
@@ -887,9 +877,6 @@ public class MainActivity extends Activity {
                 .append(escape(weatherZip))
                 .append("'/>");
         sb.append("<button type='submit'>Set</button>");
-        if (weatherZip != null && weatherZip.length() == 5) {
-            sb.append("<a href='#' onclick='return resetZip()'>Nashville</a>");
-        }
         sb.append("</form></div>");
         return sb.toString();
     }
@@ -1068,16 +1055,5 @@ public class MainActivity extends Activity {
             }).start();
         }
 
-        @JavascriptInterface
-        public void resetWeatherLocation() {
-            clearWeatherPrefs();
-            weatherStatusMessage = "";
-            handler.post(new Runnable() {
-                @Override
-                public void run() {
-                    loadCalendar();
-                }
-            });
-        }
     }
 }

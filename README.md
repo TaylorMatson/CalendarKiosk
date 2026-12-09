@@ -47,7 +47,7 @@ Portrait kiosk (calendar events + Open-Meteo weather). Captured from the Nabi Bi
 - Fullscreen, no title bar, keep screen on, immersive sticky where available.
 - Fetches public ICS, parses VEVENTs, renders a **rolling 7-day agenda from today** (today → +6), not a fixed Sun–Sat week.
 - **Today \| Tomorrow** weather strip plus per-day H/L + icon on agenda rows (Open-Meteo), default **Nashville, TN**.
-- US **ZIP** field beside the Local Weather header (HTTP geocode → lat/lon, persisted); tap **Nashville** to reset.
+- US **ZIP** field beside the Local Weather header (HTTP geocode → lat/lon, persisted).
 - Reloads ICS + weather every **6 hours** (window re-anchors to “today”).
 - Registers as a **HOME** candidate (long-press Home → CalendarKiosk) for kiosk-style relaunch.
 - WebView hygiene: clear cache on load, Chrome 40-ish UA string, software layer on WebView to avoid Tegra `nativeOnDraw` black clears.
@@ -65,7 +65,7 @@ Portrait kiosk (calendar events + Open-Meteo weather). Captured from the Nabi Bi
 3. Tell the agent to set `ICS_URL` in  
    `app/src/main/java/com/taylormatson/calendarkiosk/MainActivity.java`  
    to that string (replace `YOUR_PUBLIC_CALENDAR_ICS_URL`).
-4. Weather defaults to **Nashville, TN**. On device, use the ZIP field beside the Local Weather header (or reset back to Nashville). Optional: change the default lat/lon / label constants in source.
+4. Weather defaults to **Nashville, TN**. On device, use the ZIP field beside the Local Weather header. Optional: change the default lat/lon / label constants in source.
 5. Build, `adb install -r`, launch (see Wi‑Fi ADB below).
 
 **Do not** paste private calendar secret addresses into git history. Prefer editing locally or via agent with a secret that never gets committed.
