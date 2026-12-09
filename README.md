@@ -45,7 +45,7 @@ Portrait kiosk (calendar events + Open-Meteo weather). Captured from the Nabi Bi
 ## What the app does
 
 - Fullscreen, no title bar, keep screen on, immersive sticky where available.
-- Fetches public ICS, parses VEVENTs, renders a **rolling 7-day agenda from today** (today → +6), not a fixed Sun–Sat week.
+- Fetches public ICS, parses VEVENTs, renders a **scrollable today + future agenda** (never past days; today always first/top; ~90+ days ahead, not week-paginated).
 - **Today \| Tomorrow** weather strip plus per-day H/L + icon on agenda rows (Open-Meteo), default **Nashville, TN**.
 - US **ZIP** field beside the Local Weather header (HTTP geocode → lat/lon, persisted).
 - Reloads ICS + weather every **6 hours** (window re-anchors to “today”).

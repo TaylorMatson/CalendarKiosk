@@ -39,8 +39,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Fullscreen KitKat kiosk (portrait): ICS rolling 7-day calendar + Open-Meteo
- * weather strip. System WebView cannot run modern Calendar embed JS.
+ * Fullscreen KitKat kiosk (portrait): ICS agenda from today (scrollable far
+ * ahead) + Open-Meteo weather strip. System WebView cannot run modern
+ * Calendar embed JS.
  */
 public class MainActivity extends Activity {
 
@@ -61,6 +62,16 @@ public class MainActivity extends Activity {
     private static final String PREF_WEATHER_LAT = "weather_lat";
     private static final String PREF_WEATHER_LON = "weather_lon";
     private static final String PREF_WEATHER_LABEL = "weather_label";
+
+    /**
+     * Agenda is today + future only (never past days). Today is always the
+     * first row. Not a week pager.
+     */
+    private static final int AGENDA_MIN_DAYS = 90;
+    /** Extra days past the last future ICS event end when that is beyond the minimum. */
+    private static final int AGENDA_TAIL_PADDING_DAYS = 14;
+    /** Hard cap so a multi-year ICS cannot explode the WebView HTML. */
+    private static final int AGENDA_MAX_DAYS = 366;
 
     private static final String CHROME_UA =
             "Mozilla/5.0 (Linux; Android 4.4.2; DMTAB-NV24A-US) "
@@ -662,20 +673,23 @@ public class MainActivity extends Activity {
         SimpleDateFormat stampFmt = new SimpleDateFormat("MMM d, yyyy h:mm a z", Locale.US);
         stampFmt.setTimeZone(chicago);
 
+        int dayCount = agendaDayCount(events, rangeStart);
         Calendar rangeEnd = (Calendar) rangeStart.clone();
-        rangeEnd.add(Calendar.DAY_OF_MONTH, 6);
+        rangeEnd.add(Calendar.DAY_OF_MONTH, dayCount - 1);
 
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html><html><head><meta charset='utf-8'/>");
         sb.append("<meta name='viewport' content='width=device-width, initial-scale=1'/>");
         sb.append("<style>");
-        // Fill viewport: calendar on top, weather expands into leftover space (KitKat-safe table layout).
-        sb.append("html,body{margin:0;padding:0;height:100%;background:#1a2332;color:#e8eef5;");
-        sb.append("font-family:sans-serif;}");
+        // Calendar scrolls; weather stays pinned at bottom (KitKat table + overflow).
+        sb.append("html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#1a2332;");
+        sb.append("color:#e8eef5;font-family:sans-serif;}");
         sb.append(".wrap{display:table;width:100%;height:100%;table-layout:fixed;}");
-        sb.append(".main{display:table-row;}");
-        sb.append(".main-inner{display:table-cell;vertical-align:top;}");
-        sb.append(".weather{display:table-row;height:100%;}");
+        sb.append(".main{display:table-row;height:100%;}");
+        sb.append(".main-inner{display:table-cell;vertical-align:top;height:100%;}");
+        sb.append(".cal-scroll{height:100%;overflow-y:auto;overflow-x:hidden;");
+        sb.append("-webkit-overflow-scrolling:touch;}");
+        sb.append(".weather{display:table-row;}");
         sb.append(".weather-inner{display:table-cell;vertical-align:middle;");
         sb.append("border-top:1px solid #2a3540;background:#152032;padding:36px 28px 40px;}");
         sb.append("h1{font-size:32px;margin:20px 20px 6px;font-weight:600;}");
@@ -725,24 +739,33 @@ public class MainActivity extends Activity {
         sb.append("var z=(el.value||'').replace(/\\D/g,'');");
         sb.append("if(z.length!==5){alert('Enter a 5-digit US ZIP');return false;}");
         sb.append("Kiosk.setWeatherZip(z);return false;}");
+        // Keep today pinned at the top of the scroll pane after every reload.
+        sb.append("function pinToday(){var s=document.getElementById('calScroll');");
+        sb.append("if(s){s.scrollTop=0;}}");
         sb.append("</script>");
-        sb.append("</head><body><div class='wrap'><div class='main'><div class='main-inner'>");
+        sb.append("</head><body onload='pinToday()'><div class='wrap'><div class='main'><div class='main-inner'>");
+        sb.append("<div class='cal-scroll' id='calScroll'>");
         sb.append("<h1>Family Calendar</h1>");
-        sb.append("<div class='meta'>Next 7 days · ")
+        sb.append("<div class='meta'>Today + future · ")
                 .append(escape(dayFmt.format(rangeStart.getTime())))
-                .append(" – ")
+                .append(" → ")
                 .append(escape(dayFmt.format(rangeEnd.getTime())));
         sb.append(" · America/Chicago · updated ")
                 .append(escape(stampFmt.format(new Date())));
         sb.append("</div><div class='days'>");
 
-        for (int d = 0; d < 7; d++) {
+        // d=0 is always today; never emit rows for days before rangeStart.
+        for (int d = 0; d < dayCount; d++) {
             Calendar day = (Calendar) rangeStart.clone();
             day.add(Calendar.DAY_OF_MONTH, d);
             Calendar next = (Calendar) day.clone();
             next.add(Calendar.DAY_OF_MONTH, 1);
             boolean today = sameDay(day, now);
-            sb.append("<div class='day").append(today ? " today" : "").append("'>");
+            sb.append("<div class='day").append(today ? " today" : "").append("'");
+            if (today) {
+                sb.append(" id='today'");
+            }
+            sb.append(">");
             sb.append("<div class='day-head'><h3>")
                     .append(escape(dayFmt.format(day.getTime())))
                     .append("</h3>");
@@ -786,10 +809,46 @@ public class MainActivity extends Activity {
             }
             sb.append("</div>");
         }
-        sb.append("</div></div></div>");
+        sb.append("</div></div></div></div>");
         sb.append(renderWeatherHtml(weather));
         sb.append("</div></body></html>");
         return sb.toString();
+    }
+
+    /**
+     * Day rows from today (inclusive) forward only. Past ICS ends are ignored
+     * for length; we never count or render days before {@code rangeStart}.
+     */
+    private static int agendaDayCount(List<CalEvent> events, Calendar rangeStart) {
+        long startMs = rangeStart.getTimeInMillis();
+        long lastMs = startMs;
+        if (events != null) {
+            for (CalEvent ev : events) {
+                if (ev == null) {
+                    continue;
+                }
+                Date end = ev.end != null ? ev.end : ev.start;
+                if (end == null) {
+                    continue;
+                }
+                long endMs = end.getTime();
+                // Skip events that ended before today — they must not pull the
+                // window backward or invent pre-today rows.
+                if (endMs < startMs) {
+                    continue;
+                }
+                if (endMs > lastMs) {
+                    lastMs = endMs;
+                }
+            }
+        }
+        long dayMs = 24L * 60L * 60L * 1000L;
+        int untilLast = (int) ((lastMs - startMs) / dayMs) + 1 + AGENDA_TAIL_PADDING_DAYS;
+        int days = Math.max(AGENDA_MIN_DAYS, untilLast);
+        if (days > AGENDA_MAX_DAYS) {
+            return AGENDA_MAX_DAYS;
+        }
+        return days;
     }
 
     private String renderWeatherHtml(Weather weather) {

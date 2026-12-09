@@ -10,8 +10,8 @@ android {
         applicationId "com.taylormatson.calendarkiosk"
         minSdk 16
         targetSdk 19
-        versionCode 15
-        versionName "2.2.2"
+        versionCode 16
+        versionName "2.2.3"
     }
 
     buildTypes {
