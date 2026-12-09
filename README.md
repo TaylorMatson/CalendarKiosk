@@ -8,6 +8,16 @@ This repo is intentional low-tech: public Google Calendar **ICS** (not the moder
 
 Also see: [Nabi parent/child debloat via `pm block`](docs/nabi-parent-child-debloat.md).
 
+### Screenshots
+
+Portrait kiosk (calendar events + Open-Meteo weather). Captured from the Nabi Big Tab HD; panel is landscape-primary so ADB screencaps are rotated upright here for reading.
+
+![Family Calendar kiosk with events and weather](docs/media/kiosk-portrait-calendar-weather.png)
+
+![Alternate kiosk capture](docs/media/kiosk-portrait-alt.png)
+
+> Note: these captures still show the previous **Lebanon, TN** weather label from an earlier build. Current default is **Nashville, TN**, with an on-screen US ZIP field to change location.
+
 ---
 
 ## Device target
@@ -27,7 +37,7 @@ Also see: [Nabi parent/child debloat via `pm block`](docs/nabi-parent-child-debl
 - Modern Google Calendar **embed** JS needs ES6 (`Map`, `setPrototypeOf`, …). KitKat WebView paints **blank/black**.
 - No OAuth / Calendar API path that is practical on this device; **public ICS** (`…/public/basic.ics`) is the workable feed.
 - TLS: many HTTPS endpoints need **TLS 1.2**. This project installs `Tls12SocketFactory` for ICS HTTPS.
-- Weather: Open-Meteo over **cleartext HTTP** is used so KitKat can fetch forecasts reliably (`usesCleartextTraffic` / HTTP URL). Location defaults to **Lebanon, TN** (`36.2081, -86.2911`) and is easy to change in source.
+- Weather: Open-Meteo over **cleartext HTTP** is used so KitKat can fetch forecasts reliably (`usesCleartextTraffic` / HTTP URL). Location defaults to **Nashville, TN** (`36.1627, -86.7816`). Change it in the kiosk UI with a 5-digit **US ZIP** (resolved via zippopotam.us HTTP, Open-Meteo geocoding fallback) — the ZIP is persisted in app prefs.
 - Immersive / “policy_control” tricks on KitKat do **not** remove system bars the way modern Android does. A dedicated fullscreen Activity is the reliable kiosk chrome.
 
 ---
@@ -36,7 +46,8 @@ Also see: [Nabi parent/child debloat via `pm block`](docs/nabi-parent-child-debl
 
 - Fullscreen, no title bar, keep screen on, immersive sticky where available.
 - Fetches public ICS, parses VEVENTs, renders a **rolling 7-day agenda from today** (today → +6), not a fixed Sun–Sat week.
-- **Today \| Tomorrow** weather strip plus per-day H/L + icon on agenda rows (Open-Meteo).
+- **Today \| Tomorrow** weather strip plus per-day H/L + icon on agenda rows (Open-Meteo), default **Nashville, TN**.
+- US **ZIP** field under Local Weather (HTTP geocode → lat/lon, persisted); tap **Nashville** to reset.
 - Reloads ICS + weather every **6 hours** (window re-anchors to “today”).
 - Registers as a **HOME** candidate (long-press Home → CalendarKiosk) for kiosk-style relaunch.
 - WebView hygiene: clear cache on load, Chrome 40-ish UA string, software layer on WebView to avoid Tegra `nativeOnDraw` black clears.
@@ -54,7 +65,7 @@ Also see: [Nabi parent/child debloat via `pm block`](docs/nabi-parent-child-debl
 3. Tell the agent to set `ICS_URL` in  
    `app/src/main/java/com/taylormatson/calendarkiosk/MainActivity.java`  
    to that string (replace `YOUR_PUBLIC_CALENDAR_ICS_URL`).
-4. Optionally set weather lat/lon / label constants in the same file (defaults: Lebanon, TN).
+4. Weather defaults to **Nashville, TN**. On device, use the ZIP field under Local Weather (or reset back to Nashville). Optional: change the default lat/lon / label constants in source.
 5. Build, `adb install -r`, launch (see Wi‑Fi ADB below).
 
 **Do not** paste private calendar secret addresses into git history. Prefer editing locally or via agent with a secret that never gets committed.
