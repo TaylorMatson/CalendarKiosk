@@ -332,9 +332,10 @@ public class MainActivity extends Activity {
         String url = "http://api.open-meteo.com/v1/forecast"
                 + "?latitude=" + lat
                 + "&longitude=" + lon
-                + "&current=temperature_2m,weather_code"
-                + "&daily=weather_code,temperature_2m_max,temperature_2m_min"
+                + "&current=temperature_2m,weather_code,wind_speed_10m"
+                + "&daily=weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max"
                 + "&temperature_unit=fahrenheit"
+                + "&wind_speed_unit=mph"
                 + "&timezone=America%2FChicago"
                 + "&forecast_days=7";
         String json = fetchText(url, "application/json");
@@ -343,13 +344,23 @@ public class MainActivity extends Activity {
         w.lon = lon;
         w.locationLabel = locationLabel != null ? locationLabel : DEFAULT_LOCATION_LABEL;
         w.tempF = extractDouble(json, "\"temperature_2m\":([0-9.+-]+)");
-        // First weather_code in the payload is under "current".
+        // First weather_code / wind_speed_10m in the payload are under "current".
         w.weatherCode = (int) extractDouble(json, "\"weather_code\":([0-9]+)");
         w.condition = weatherCodeLabel(w.weatherCode);
+        try {
+            w.windMph = extractDouble(json, "\"wind_speed_10m\":([0-9.+-]+)");
+            w.hasWind = true;
+        } catch (Exception ignored) {
+            w.hasWind = false;
+        }
         w.daily = parseDailyForecast(json);
         if (w.daily.length > 0) {
             w.highF = w.daily[0].highF;
             w.lowF = w.daily[0].lowF;
+            if (!w.hasWind && w.daily[0].hasWind) {
+                w.windMph = w.daily[0].windMph;
+                w.hasWind = true;
+            }
         } else {
             w.highF = extractDouble(json, "\"temperature_2m_max\":\\[([0-9.+-]+)");
             w.lowF = extractDouble(json, "\"temperature_2m_min\":\\[([0-9.+-]+)");
@@ -368,7 +379,18 @@ public class MainActivity extends Activity {
         double[] codes = extractNumberArray(daily, "weather_code");
         double[] highs = extractNumberArray(daily, "temperature_2m_max");
         double[] lows = extractNumberArray(daily, "temperature_2m_min");
+        double[] winds = new double[0];
+        boolean hasWinds = false;
+        try {
+            winds = extractNumberArray(daily, "wind_speed_10m_max");
+            hasWinds = true;
+        } catch (Exception ignored) {
+            // older cached payloads / API without wind
+        }
         int n = Math.min(dates.length, Math.min(codes.length, Math.min(highs.length, lows.length)));
+        if (hasWinds) {
+            n = Math.min(n, winds.length);
+        }
         DayForecast[] out = new DayForecast[n];
         for (int i = 0; i < n; i++) {
             DayForecast d = new DayForecast();
@@ -376,6 +398,10 @@ public class MainActivity extends Activity {
             d.weatherCode = (int) codes[i];
             d.highF = highs[i];
             d.lowF = lows[i];
+            if (hasWinds) {
+                d.windMph = winds[i];
+                d.hasWind = true;
+            }
             d.condition = weatherCodeLabel(d.weatherCode);
             d.icon = weatherCodeIcon(d.weatherCode);
             out[i] = d;
@@ -807,6 +833,7 @@ public class MainActivity extends Activity {
         sb.append("vertical-align:middle;}");
         sb.append(".weather .pane .cond{font-size:26px;margin:12px 0 8px;}");
         sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
+        sb.append(".weather .pane .wind{font-size:18px;opacity:.75;margin-top:6px;}");
         // Weather-state overlays: KitKat-safe (transform/opacity only; no blur/filters).
         sb.append(".weather .pane .wx-ov{position:absolute;left:0;top:0;right:0;bottom:0;");
         sb.append("z-index:0;overflow:hidden;pointer-events:none;");
@@ -1146,6 +1173,18 @@ public class MainActivity extends Activity {
         double todayLow = today != null ? today.lowF : weather.lowF;
         sb.append("<div class='hl'>H ").append(Math.round(todayHigh))
                 .append("° · L ").append(Math.round(todayLow)).append("°</div>");
+        // Today: current 10m wind (mph). Fall back to today's daily max if needed.
+        boolean todayWindOk = weather.hasWind;
+        double todayWind = weather.windMph;
+        if (!todayWindOk && today != null && today.hasWind) {
+            todayWindOk = true;
+            todayWind = today.windMph;
+        }
+        if (todayWindOk) {
+            sb.append("<div class='wind'>Wind ")
+                    .append(Math.round(todayWind))
+                    .append(" mph</div>");
+        }
         sb.append("</div></div>");
 
         // Tomorrow — use daily high as headline temp (no “current” for future day)
@@ -1161,6 +1200,11 @@ public class MainActivity extends Activity {
             sb.append("<div class='cond'>").append(escape(tomorrow.condition)).append("</div>");
             sb.append("<div class='hl'>H ").append(Math.round(tomorrow.highF))
                     .append("° · L ").append(Math.round(tomorrow.lowF)).append("°</div>");
+            if (tomorrow.hasWind) {
+                sb.append("<div class='wind'>Wind ")
+                        .append(Math.round(tomorrow.windMph))
+                        .append(" mph</div>");
+            }
             sb.append("</div>");
         } else {
             sb.append("<div class='pane-body'>");
@@ -1284,6 +1328,9 @@ public class MainActivity extends Activity {
         int weatherCode;
         double highF;
         double lowF;
+        /** Daily max 10m wind (mph) from Open-Meteo. */
+        double windMph;
+        boolean hasWind;
         String condition;
         String icon;
     }
@@ -1296,6 +1343,9 @@ public class MainActivity extends Activity {
         double tempF;
         double highF;
         double lowF;
+        /** Current 10m wind (mph). */
+        double windMph;
+        boolean hasWind;
         int weatherCode;
         String condition;
         String error;
