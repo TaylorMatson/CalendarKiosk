@@ -494,6 +494,74 @@ public class MainActivity extends Activity {
         return "&#9729;";
     }
 
+    /**
+     * Open-Meteo WMO weather codes → a few overlay states for CSS motion.
+     * Kept coarse so the kiosk stays readable on KitKat WebView.
+     */
+    private static String weatherStateClass(int code) {
+        if (code == 0 || code == 1) {
+            return "wx-clear";
+        }
+        if (code == 2 || code == 3) {
+            return "wx-cloudy";
+        }
+        if (code == 45 || code == 48) {
+            return "wx-fog";
+        }
+        if (code >= 51 && code <= 57) {
+            return "wx-drizzle";
+        }
+        if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) {
+            return "wx-rain";
+        }
+        if ((code >= 71 && code <= 77) || code == 85 || code == 86) {
+            return "wx-snow";
+        }
+        if (code >= 95 && code <= 99) {
+            return "wx-thunder";
+        }
+        return "wx-cloudy";
+    }
+
+    /** Lightweight CSS particles for Today/Tomorrow panes (transform/opacity only). */
+    private static String weatherOverlayMarkup(String state) {
+        if ("wx-clear".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='sun'></span>"
+                    + "<span class='ray r1'></span><span class='ray r2'></span>"
+                    + "<span class='ray r3'></span></div>";
+        }
+        if ("wx-cloudy".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='cloud c1'></span>"
+                    + "<span class='cloud c2'></span></div>";
+        }
+        if ("wx-fog".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='fog f1'></span>"
+                    + "<span class='fog f2'></span><span class='fog f3'></span></div>";
+        }
+        if ("wx-drizzle".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='drop d1'></span>"
+                    + "<span class='drop d2'></span><span class='drop d3'></span>"
+                    + "<span class='drop d4'></span></div>";
+        }
+        if ("wx-rain".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='drop d1'></span>"
+                    + "<span class='drop d2'></span><span class='drop d3'></span>"
+                    + "<span class='drop d4'></span><span class='drop d5'></span>"
+                    + "<span class='drop d6'></span></div>";
+        }
+        if ("wx-snow".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='flake f1'></span>"
+                    + "<span class='flake f2'></span><span class='flake f3'></span>"
+                    + "<span class='flake f4'></span><span class='flake f5'></span></div>";
+        }
+        if ("wx-thunder".equals(state)) {
+            return "<div class='wx-ov' aria-hidden='true'><span class='flash'></span>"
+                    + "<span class='drop d1'></span><span class='drop d3'></span>"
+                    + "<span class='drop d5'></span></div>";
+        }
+        return "<div class='wx-ov' aria-hidden='true'></div>";
+    }
+
     private static DayForecast findDaily(Weather weather, Calendar day, TimeZone tz) {
         if (weather == null || weather.daily == null) {
             return null;
@@ -702,8 +770,15 @@ public class MainActivity extends Activity {
         sb.append("font-size:18px;color:#8ab4f8;}");
         sb.append(".day-wx{display:table-cell;vertical-align:middle;text-align:right;");
         sb.append("white-space:nowrap;padding-left:12px;}");
-        sb.append(".day-wx .ico{font-size:22px;margin-right:8px;color:#e8eef5;}");
-        sb.append(".day-wx .hl{font-size:14px;opacity:.75;}");
+        sb.append(".day-wx .ico-wrap{position:relative;display:inline-block;");
+        sb.append("width:28px;height:28px;margin-right:8px;vertical-align:middle;");
+        sb.append("overflow:hidden;}");
+        sb.append(".day-wx .ico{position:relative;z-index:1;font-size:22px;color:#e8eef5;");
+        sb.append("line-height:28px;}");
+        sb.append(".day-wx .hl{font-size:14px;opacity:.75;vertical-align:middle;}");
+        sb.append(".day-wx .wx-ov{position:absolute;left:0;top:0;right:0;bottom:0;");
+        sb.append("z-index:0;overflow:hidden;opacity:.55;");
+        sb.append("-webkit-transform:translateZ(0);transform:translateZ(0);}");
         sb.append(".ev{background:#2c3e55;border-radius:10px;padding:10px 12px;margin:0 0 8px;}");
         sb.append(".ev .t{font-size:13px;color:#9aa0a6;margin-bottom:4px;}");
         sb.append(".ev .s{font-size:16px;line-height:1.3;}");
@@ -722,8 +797,9 @@ public class MainActivity extends Activity {
         sb.append(".weather .zip-msg{font-size:14px;color:#ff8a80;margin:0 0 12px;}");
         sb.append(".weather .split{display:table;width:100%;table-layout:fixed;}");
         sb.append(".weather .pane{display:table-cell;vertical-align:middle;width:50%;");
-        sb.append("padding:8px 16px;}");
+        sb.append("padding:8px 16px;position:relative;overflow:hidden;}");
         sb.append(".weather .pane + .pane{border-left:1px solid #2a3540;}");
+        sb.append(".weather .pane .pane-body{position:relative;z-index:1;}");
         sb.append(".weather .pane .when{font-size:16px;letter-spacing:.04em;text-transform:uppercase;");
         sb.append("color:#8ab4f8;margin:0 0 10px;}");
         sb.append(".weather .pane .ico{font-size:36px;margin-right:10px;vertical-align:middle;}");
@@ -731,6 +807,161 @@ public class MainActivity extends Activity {
         sb.append("vertical-align:middle;}");
         sb.append(".weather .pane .cond{font-size:26px;margin:12px 0 8px;}");
         sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
+        // Weather-state overlays: KitKat-safe (transform/opacity only; no blur/filters).
+        sb.append(".weather .pane .wx-ov{position:absolute;left:0;top:0;right:0;bottom:0;");
+        sb.append("z-index:0;overflow:hidden;pointer-events:none;");
+        sb.append("-webkit-transform:translateZ(0);transform:translateZ(0);}");
+        sb.append(".wx-ov .sun,.wx-ov .ray,.wx-ov .cloud,.wx-ov .fog,.wx-ov .drop,");
+        sb.append(".wx-ov .flake,.wx-ov .flash{position:absolute;display:block;}");
+        // Clear / sun
+        sb.append(".wx-clear .wx-ov .sun{left:62%;top:12%;width:42px;height:42px;");
+        sb.append("margin-left:-21px;border-radius:50%;background:#f0d080;opacity:.28;");
+        sb.append("-webkit-animation:wxSun 5s ease-in-out infinite;");
+        sb.append("animation:wxSun 5s ease-in-out infinite;}");
+        sb.append(".wx-clear .wx-ov .ray{left:62%;top:12%;width:4px;height:18px;");
+        sb.append("margin-left:-2px;background:#f0d080;opacity:.18;");
+        sb.append("-webkit-transform-origin:50% 39px;transform-origin:50% 39px;");
+        sb.append("-webkit-animation:wxRay 5s ease-in-out infinite;");
+        sb.append("animation:wxRay 5s ease-in-out infinite;}");
+        sb.append(".wx-clear .wx-ov .r1{-webkit-transform:rotate(0deg);transform:rotate(0deg);}");
+        sb.append(".wx-clear .wx-ov .r2{-webkit-transform:rotate(60deg);transform:rotate(60deg);}");
+        sb.append(".wx-clear .wx-ov .r3{-webkit-transform:rotate(120deg);transform:rotate(120deg);}");
+        // Cloudy
+        sb.append(".wx-cloudy .wx-ov .cloud{border-radius:40px;background:#9eb4c8;opacity:.16;}");
+        sb.append(".wx-cloudy .wx-ov .c1{left:-20%;top:18%;width:58%;height:28px;");
+        sb.append("-webkit-animation:wxDrift 14s linear infinite;");
+        sb.append("animation:wxDrift 14s linear infinite;}");
+        sb.append(".wx-cloudy .wx-ov .c2{left:30%;top:48%;width:70%;height:34px;");
+        sb.append("-webkit-animation:wxDrift 18s linear infinite reverse;");
+        sb.append("animation:wxDrift 18s linear infinite reverse;}");
+        // Fog
+        sb.append(".wx-fog .wx-ov .fog{left:-15%;height:18px;background:#c5d0dc;");
+        sb.append("border-radius:10px;opacity:.14;}");
+        sb.append(".wx-fog .wx-ov .f1{top:22%;width:80%;");
+        sb.append("-webkit-animation:wxFog 9s ease-in-out infinite;");
+        sb.append("animation:wxFog 9s ease-in-out infinite;}");
+        sb.append(".wx-fog .wx-ov .f2{top:46%;width:90%;");
+        sb.append("-webkit-animation:wxFog 11s ease-in-out infinite 1.2s;");
+        sb.append("animation:wxFog 11s ease-in-out infinite 1.2s;}");
+        sb.append(".wx-fog .wx-ov .f3{top:68%;width:70%;");
+        sb.append("-webkit-animation:wxFog 10s ease-in-out infinite .6s;");
+        sb.append("animation:wxFog 10s ease-in-out infinite .6s;}");
+        // Rain + drizzle + thunder rain streaks
+        sb.append(".wx-rain .wx-ov .drop,.wx-drizzle .wx-ov .drop,.wx-thunder .wx-ov .drop{");
+        sb.append("width:2px;background:#8ec7ff;border-radius:1px;opacity:.35;");
+        sb.append("-webkit-animation:wxFall linear infinite;animation:wxFall linear infinite;}");
+        sb.append(".wx-drizzle .wx-ov .drop{width:1px;opacity:.25;height:14px;}");
+        sb.append(".wx-rain .wx-ov .drop{height:22px;}");
+        sb.append(".wx-thunder .wx-ov .drop{height:20px;opacity:.28;}");
+        sb.append(".wx-ov .d1{left:12%;-webkit-animation-duration:1.1s;animation-duration:1.1s;}");
+        sb.append(".wx-ov .d2{left:28%;-webkit-animation-duration:1.35s;animation-duration:1.35s;");
+        sb.append("-webkit-animation-delay:.2s;animation-delay:.2s;}");
+        sb.append(".wx-ov .d3{left:44%;-webkit-animation-duration:1.05s;animation-duration:1.05s;");
+        sb.append("-webkit-animation-delay:.45s;animation-delay:.45s;}");
+        sb.append(".wx-ov .d4{left:58%;-webkit-animation-duration:1.25s;animation-duration:1.25s;");
+        sb.append("-webkit-animation-delay:.1s;animation-delay:.1s;}");
+        sb.append(".wx-ov .d5{left:72%;-webkit-animation-duration:1.15s;animation-duration:1.15s;");
+        sb.append("-webkit-animation-delay:.35s;animation-delay:.35s;}");
+        sb.append(".wx-ov .d6{left:86%;-webkit-animation-duration:1.4s;animation-duration:1.4s;");
+        sb.append("-webkit-animation-delay:.55s;animation-delay:.55s;}");
+        sb.append(".wx-drizzle .wx-ov .d1{-webkit-animation-duration:1.8s;animation-duration:1.8s;}");
+        sb.append(".wx-drizzle .wx-ov .d2{-webkit-animation-duration:2.1s;animation-duration:2.1s;}");
+        sb.append(".wx-drizzle .wx-ov .d3{-webkit-animation-duration:1.9s;animation-duration:1.9s;}");
+        sb.append(".wx-drizzle .wx-ov .d4{-webkit-animation-duration:2.2s;animation-duration:2.2s;}");
+        // Snow
+        sb.append(".wx-snow .wx-ov .flake{width:6px;height:6px;border-radius:50%;");
+        sb.append("background:#e8eef5;opacity:.32;");
+        sb.append("-webkit-animation:wxSnow linear infinite;animation:wxSnow linear infinite;}");
+        sb.append(".wx-snow .wx-ov .f1{left:14%;-webkit-animation-duration:3.2s;");
+        sb.append("animation-duration:3.2s;}");
+        sb.append(".wx-snow .wx-ov .f2{left:32%;width:5px;height:5px;");
+        sb.append("-webkit-animation-duration:3.8s;animation-duration:3.8s;");
+        sb.append("-webkit-animation-delay:.5s;animation-delay:.5s;}");
+        sb.append(".wx-snow .wx-ov .f3{left:50%;width:7px;height:7px;");
+        sb.append("-webkit-animation-duration:3.4s;animation-duration:3.4s;");
+        sb.append("-webkit-animation-delay:1s;animation-delay:1s;}");
+        sb.append(".wx-snow .wx-ov .f4{left:68%;");
+        sb.append("-webkit-animation-duration:4s;animation-duration:4s;");
+        sb.append("-webkit-animation-delay:.3s;animation-delay:.3s;}");
+        sb.append(".wx-snow .wx-ov .f5{left:84%;width:4px;height:4px;");
+        sb.append("-webkit-animation-duration:3.6s;animation-duration:3.6s;");
+        sb.append("-webkit-animation-delay:1.4s;animation-delay:1.4s;}");
+        // Thunder flash
+        sb.append(".wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
+        sb.append("background:#dce9ff;opacity:0;");
+        sb.append("-webkit-animation:wxFlash 4.5s ease-in-out infinite;");
+        sb.append("animation:wxFlash 4.5s ease-in-out infinite;}");
+        // Day-row icons: quieter + smaller particles
+        sb.append(".day-wx.wx-clear .wx-ov .sun{left:50%;top:50%;width:14px;height:14px;");
+        sb.append("margin:-7px 0 0 -7px;border-radius:50%;background:#f0d080;opacity:.35;");
+        sb.append("-webkit-animation:wxSun 5s ease-in-out infinite;");
+        sb.append("animation:wxSun 5s ease-in-out infinite;}");
+        sb.append(".day-wx.wx-clear .wx-ov .ray{display:none;}");
+        sb.append(".day-wx.wx-cloudy .wx-ov .cloud{border-radius:10px;background:#9eb4c8;");
+        sb.append("opacity:.22;height:8px;}");
+        sb.append(".day-wx.wx-cloudy .wx-ov .c1{left:-40%;top:30%;width:70%;");
+        sb.append("-webkit-animation:wxDrift 12s linear infinite;");
+        sb.append("animation:wxDrift 12s linear infinite;}");
+        sb.append(".day-wx.wx-cloudy .wx-ov .c2{left:20%;top:55%;width:80%;");
+        sb.append("-webkit-animation:wxDrift 16s linear infinite reverse;");
+        sb.append("animation:wxDrift 16s linear infinite reverse;}");
+        sb.append(".day-wx .wx-ov .drop{width:1px;height:8px;background:#8ec7ff;opacity:.4;");
+        sb.append("-webkit-animation:wxFall linear infinite;animation:wxFall linear infinite;}");
+        sb.append(".day-wx .wx-ov .d2,.day-wx .wx-ov .d4,.day-wx .wx-ov .d5,.day-wx .wx-ov .d6{");
+        sb.append("display:none;}");
+        sb.append(".day-wx .wx-ov .d1{left:30%;-webkit-animation-duration:1.2s;");
+        sb.append("animation-duration:1.2s;}");
+        sb.append(".day-wx .wx-ov .d3{left:65%;-webkit-animation-duration:1.4s;");
+        sb.append("animation-duration:1.4s;-webkit-animation-delay:.3s;animation-delay:.3s;}");
+        sb.append(".day-wx.wx-snow .wx-ov .flake{width:3px;height:3px;border-radius:50%;");
+        sb.append("background:#e8eef5;opacity:.4;");
+        sb.append("-webkit-animation:wxSnow linear infinite;animation:wxSnow linear infinite;}");
+        sb.append(".day-wx.wx-snow .wx-ov .f2,.day-wx.wx-snow .wx-ov .f4,");
+        sb.append(".day-wx.wx-snow .wx-ov .f5{display:none;}");
+        sb.append(".day-wx.wx-snow .wx-ov .f1{left:28%;-webkit-animation-duration:2.8s;");
+        sb.append("animation-duration:2.8s;}");
+        sb.append(".day-wx.wx-snow .wx-ov .f3{left:62%;-webkit-animation-duration:3.2s;");
+        sb.append("animation-duration:3.2s;-webkit-animation-delay:.6s;animation-delay:.6s;}");
+        sb.append(".day-wx.wx-fog .wx-ov .fog{left:-20%;height:4px;background:#c5d0dc;");
+        sb.append("opacity:.25;border-radius:4px;}");
+        sb.append(".day-wx.wx-fog .wx-ov .f1{top:30%;width:70%;");
+        sb.append("-webkit-animation:wxFog 8s ease-in-out infinite;");
+        sb.append("animation:wxFog 8s ease-in-out infinite;}");
+        sb.append(".day-wx.wx-fog .wx-ov .f2{top:55%;width:80%;");
+        sb.append("-webkit-animation:wxFog 10s ease-in-out infinite .8s;");
+        sb.append("animation:wxFog 10s ease-in-out infinite .8s;}");
+        sb.append(".day-wx.wx-fog .wx-ov .f3{display:none;}");
+        sb.append(".day-wx.wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
+        sb.append("background:#dce9ff;opacity:0;");
+        sb.append("-webkit-animation:wxFlash 4.5s ease-in-out infinite;");
+        sb.append("animation:wxFlash 4.5s ease-in-out infinite;}");
+        sb.append("@-webkit-keyframes wxSun{0%,100%{opacity:.22;");
+        sb.append("-webkit-transform:scale(1);}50%{opacity:.38;-webkit-transform:scale(1.08);}}");
+        sb.append("@keyframes wxSun{0%,100%{opacity:.22;transform:scale(1);}");
+        sb.append("50%{opacity:.38;transform:scale(1.08);}}");
+        sb.append("@-webkit-keyframes wxRay{0%,100%{opacity:.12;}50%{opacity:.26;}}");
+        sb.append("@keyframes wxRay{0%,100%{opacity:.12;}50%{opacity:.26;}}");
+        sb.append("@-webkit-keyframes wxDrift{0%{-webkit-transform:translateX(0);}");
+        sb.append("100%{-webkit-transform:translateX(28%);}}");
+        sb.append("@keyframes wxDrift{0%{transform:translateX(0);}100%{transform:translateX(28%);}}");
+        sb.append("@-webkit-keyframes wxFog{0%,100%{opacity:.1;");
+        sb.append("-webkit-transform:translateX(0);}50%{opacity:.22;");
+        sb.append("-webkit-transform:translateX(12%);}}");
+        sb.append("@keyframes wxFog{0%,100%{opacity:.1;transform:translateX(0);}");
+        sb.append("50%{opacity:.22;transform:translateX(12%);}}");
+        sb.append("@-webkit-keyframes wxFall{0%{-webkit-transform:translateY(-20%);opacity:0;}");
+        sb.append("15%{opacity:.4;}100%{-webkit-transform:translateY(120%);opacity:0;}}");
+        sb.append("@keyframes wxFall{0%{transform:translateY(-20%);opacity:0;}");
+        sb.append("15%{opacity:.4;}100%{transform:translateY(120%);opacity:0;}}");
+        sb.append("@-webkit-keyframes wxSnow{0%{-webkit-transform:translateY(-20%) translateX(0);");
+        sb.append("opacity:0;}20%{opacity:.4;}100%{-webkit-transform:translateY(130%) ");
+        sb.append("translateX(8px);opacity:0;}}");
+        sb.append("@keyframes wxSnow{0%{transform:translateY(-20%) translateX(0);opacity:0;}");
+        sb.append("20%{opacity:.4;}100%{transform:translateY(130%) translateX(8px);opacity:0;}}");
+        sb.append("@-webkit-keyframes wxFlash{0%,86%,100%{opacity:0;}88%{opacity:.22;}");
+        sb.append("90%{opacity:0;}92%{opacity:.16;}94%{opacity:0;}}");
+        sb.append("@keyframes wxFlash{0%,86%,100%{opacity:0;}88%{opacity:.22;}");
+        sb.append("90%{opacity:0;}92%{opacity:.16;}94%{opacity:0;}}");
         sb.append("</style>");
         sb.append("<script>");
         sb.append("function applyZip(){");
@@ -771,9 +1002,12 @@ public class MainActivity extends Activity {
                     .append("</h3>");
             DayForecast dayWx = findDaily(weather, day, chicago);
             if (dayWx != null) {
-                sb.append("<div class='day-wx'><span class='ico'>")
-                        .append(dayWx.icon)
-                        .append("</span><span class='hl'>H ")
+                String dayState = weatherStateClass(dayWx.weatherCode);
+                sb.append("<div class='day-wx ").append(dayState).append("'>");
+                sb.append("<span class='ico-wrap'>");
+                sb.append(weatherOverlayMarkup(dayState));
+                sb.append("<span class='ico'>").append(dayWx.icon).append("</span>");
+                sb.append("</span><span class='hl'>H ")
                         .append(Math.round(dayWx.highF))
                         .append("° · L ")
                         .append(Math.round(dayWx.lowF))
@@ -886,9 +1120,17 @@ public class MainActivity extends Activity {
         DayForecast tomorrow = weather.daily != null && weather.daily.length > 1
                 ? weather.daily[1] : null;
 
+        int todayCode = today != null ? today.weatherCode : weather.weatherCode;
+        String todayState = weatherStateClass(todayCode);
+        String tomorrowState = tomorrow != null
+                ? weatherStateClass(tomorrow.weatherCode)
+                : "wx-cloudy";
+
         sb.append("<div class='split'>");
-        // Today — current temp + today's condition / H·L
-        sb.append("<div class='pane'>");
+        // Today — current temp + today's condition / H·L + state overlay
+        sb.append("<div class='pane ").append(todayState).append("'>");
+        sb.append(weatherOverlayMarkup(todayState));
+        sb.append("<div class='pane-body'>");
         sb.append("<div class='when'>Today</div>");
         sb.append("<div>");
         if (today != null) {
@@ -904,12 +1146,14 @@ public class MainActivity extends Activity {
         double todayLow = today != null ? today.lowF : weather.lowF;
         sb.append("<div class='hl'>H ").append(Math.round(todayHigh))
                 .append("° · L ").append(Math.round(todayLow)).append("°</div>");
-        sb.append("</div>");
+        sb.append("</div></div>");
 
         // Tomorrow — use daily high as headline temp (no “current” for future day)
-        sb.append("<div class='pane'>");
-        sb.append("<div class='when'>Tomorrow</div>");
+        sb.append("<div class='pane ").append(tomorrowState).append("'>");
         if (tomorrow != null) {
+            sb.append(weatherOverlayMarkup(tomorrowState));
+            sb.append("<div class='pane-body'>");
+            sb.append("<div class='when'>Tomorrow</div>");
             sb.append("<div>");
             sb.append("<span class='ico'>").append(tomorrow.icon).append("</span>");
             sb.append("<span class='temp'>").append(Math.round(tomorrow.highF)).append("°</span>");
@@ -917,8 +1161,12 @@ public class MainActivity extends Activity {
             sb.append("<div class='cond'>").append(escape(tomorrow.condition)).append("</div>");
             sb.append("<div class='hl'>H ").append(Math.round(tomorrow.highF))
                     .append("° · L ").append(Math.round(tomorrow.lowF)).append("°</div>");
+            sb.append("</div>");
         } else {
+            sb.append("<div class='pane-body'>");
+            sb.append("<div class='when'>Tomorrow</div>");
             sb.append("<div class='cond'>Forecast unavailable</div>");
+            sb.append("</div>");
         }
         sb.append("</div>");
 
