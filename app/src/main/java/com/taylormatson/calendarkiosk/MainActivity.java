@@ -201,7 +201,10 @@ public class MainActivity extends Activity {
                         try {
                             File out = writeHtmlFile(outHtml);
                             webView.clearCache(true);
-                            webView.loadUrl("file://" + out.getAbsolutePath());
+                            // Cache-bust so KitKat WebView remounts CSS animations after ZIP/refresh.
+                            String bust = "file://" + out.getAbsolutePath()
+                                    + "?t=" + System.currentTimeMillis();
+                            webView.loadUrl(bust);
                             handler.postDelayed(new Runnable() {
                                 @Override
                                 public void run() {
@@ -557,8 +560,10 @@ public class MainActivity extends Activity {
                     + "<span class='ray r3'></span></div>";
         }
         if ("wx-cloudy".equals(state)) {
+            // Paired clouds (c1/c1b, c2/c2b) staggered by half-period for a seamless drift loop.
             return "<div class='wx-ov' aria-hidden='true'><span class='cloud c1'></span>"
-                    + "<span class='cloud c2'></span></div>";
+                    + "<span class='cloud c1b'></span><span class='cloud c2'></span>"
+                    + "<span class='cloud c2b'></span></div>";
         }
         if ("wx-fog".equals(state)) {
             return "<div class='wx-ov' aria-hidden='true'><span class='fog f1'></span>"
@@ -836,13 +841,16 @@ public class MainActivity extends Activity {
         sb.append(".weather .pane .cond{font-size:26px;margin:12px 0 8px;}");
         sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
         sb.append(".weather .pane .wind{font-size:18px;opacity:.75;margin-top:6px;}");
-        // Weather-state overlays: KitKat-safe (transform/opacity only; no blur/filters).
+        // Weather-state overlays: KitKat-safe.
+        // Prefer a single animated property per element (software WebView freezes when
+        // transform+opacity share one keyframe). Rain/snow = transform only.
         sb.append(".weather .pane .wx-ov{position:absolute;left:0;top:0;right:0;bottom:0;");
-        sb.append("z-index:0;overflow:hidden;pointer-events:none;");
-        sb.append("-webkit-transform:translateZ(0);transform:translateZ(0);}");
+        sb.append("z-index:0;overflow:hidden;pointer-events:none;}");
         sb.append(".wx-ov .sun,.wx-ov .ray,.wx-ov .cloud,.wx-ov .fog,.wx-ov .drop,");
-        sb.append(".wx-ov .flake,.wx-ov .flash{position:absolute;display:block;}");
-        // Clear / sun
+        sb.append(".wx-ov .flake,.wx-ov .flash{position:absolute;display:block;");
+        sb.append("-webkit-animation-fill-mode:none;animation-fill-mode:none;");
+        sb.append("-webkit-backface-visibility:hidden;backface-visibility:hidden;}");
+        // Clear / sun — scale only (fixed opacity)
         sb.append(".wx-clear .wx-ov .sun{left:62%;top:12%;width:42px;height:42px;");
         sb.append("margin-left:-21px;border-radius:50%;background:#f0d080;opacity:.28;");
         sb.append("-webkit-animation:wxSun 5s ease-in-out infinite;");
@@ -855,67 +863,73 @@ public class MainActivity extends Activity {
         sb.append(".wx-clear .wx-ov .r1{-webkit-transform:rotate(0deg);transform:rotate(0deg);}");
         sb.append(".wx-clear .wx-ov .r2{-webkit-transform:rotate(60deg);transform:rotate(60deg);}");
         sb.append(".wx-clear .wx-ov .r3{-webkit-transform:rotate(120deg);transform:rotate(120deg);}");
-        // Cloudy
+        // Cloudy — travel far enough to exit, pair staggered by half period (no seam).
         sb.append(".wx-cloudy .wx-ov .cloud{border-radius:40px;background:#9eb4c8;opacity:.16;}");
-        sb.append(".wx-cloudy .wx-ov .c1{left:-20%;top:18%;width:58%;height:28px;");
-        sb.append("-webkit-animation:wxDrift 14s linear infinite;");
-        sb.append("animation:wxDrift 14s linear infinite;}");
-        sb.append(".wx-cloudy .wx-ov .c2{left:30%;top:48%;width:70%;height:34px;");
-        sb.append("-webkit-animation:wxDrift 18s linear infinite reverse;");
-        sb.append("animation:wxDrift 18s linear infinite reverse;}");
-        // Fog
+        sb.append(".wx-cloudy .wx-ov .c1,.wx-cloudy .wx-ov .c1b{left:-50%;top:18%;");
+        sb.append("width:52%;height:28px;");
+        sb.append("-webkit-animation:wxDrift 16s linear infinite;");
+        sb.append("animation:wxDrift 16s linear infinite;}");
+        sb.append(".wx-cloudy .wx-ov .c1b{-webkit-animation-delay:-8s;animation-delay:-8s;}");
+        sb.append(".wx-cloudy .wx-ov .c2,.wx-cloudy .wx-ov .c2b{left:-40%;top:48%;");
+        sb.append("width:62%;height:34px;");
+        sb.append("-webkit-animation:wxDrift 22s linear infinite;");
+        sb.append("animation:wxDrift 22s linear infinite;}");
+        sb.append(".wx-cloudy .wx-ov .c2b{-webkit-animation-delay:-11s;animation-delay:-11s;}");
+        // Fog — translate only (fixed opacity)
         sb.append(".wx-fog .wx-ov .fog{left:-15%;height:18px;background:#c5d0dc;");
         sb.append("border-radius:10px;opacity:.14;}");
         sb.append(".wx-fog .wx-ov .f1{top:22%;width:80%;");
         sb.append("-webkit-animation:wxFog 9s ease-in-out infinite;");
         sb.append("animation:wxFog 9s ease-in-out infinite;}");
         sb.append(".wx-fog .wx-ov .f2{top:46%;width:90%;");
-        sb.append("-webkit-animation:wxFog 11s ease-in-out infinite 1.2s;");
-        sb.append("animation:wxFog 11s ease-in-out infinite 1.2s;}");
+        sb.append("-webkit-animation:wxFog 11s ease-in-out infinite;");
+        sb.append("animation:wxFog 11s ease-in-out infinite;");
+        sb.append("-webkit-animation-delay:-3.5s;animation-delay:-3.5s;}");
         sb.append(".wx-fog .wx-ov .f3{top:68%;width:70%;");
-        sb.append("-webkit-animation:wxFog 10s ease-in-out infinite .6s;");
-        sb.append("animation:wxFog 10s ease-in-out infinite .6s;}");
-        // Rain + drizzle + thunder rain streaks
+        sb.append("-webkit-animation:wxFog 10s ease-in-out infinite;");
+        sb.append("animation:wxFog 10s ease-in-out infinite;");
+        sb.append("-webkit-animation-delay:-2s;animation-delay:-2s;}");
+        // Rain + drizzle + thunder — transform-only fall; constant opacity (no freeze).
         sb.append(".wx-rain .wx-ov .drop,.wx-drizzle .wx-ov .drop,.wx-thunder .wx-ov .drop{");
-        sb.append("width:2px;background:#8ec7ff;border-radius:1px;opacity:.35;");
+        sb.append("top:0;width:2px;background:#8ec7ff;border-radius:1px;opacity:.4;");
         sb.append("-webkit-animation:wxFall linear infinite;animation:wxFall linear infinite;}");
-        sb.append(".wx-drizzle .wx-ov .drop{width:1px;opacity:.25;height:14px;}");
+        sb.append(".wx-drizzle .wx-ov .drop{width:1px;opacity:.28;height:14px;}");
         sb.append(".wx-rain .wx-ov .drop{height:22px;}");
-        sb.append(".wx-thunder .wx-ov .drop{height:20px;opacity:.28;}");
+        sb.append(".wx-thunder .wx-ov .drop{height:20px;opacity:.32;}");
         sb.append(".wx-ov .d1{left:12%;-webkit-animation-duration:1.1s;animation-duration:1.1s;}");
         sb.append(".wx-ov .d2{left:28%;-webkit-animation-duration:1.35s;animation-duration:1.35s;");
-        sb.append("-webkit-animation-delay:.2s;animation-delay:.2s;}");
+        sb.append("-webkit-animation-delay:-.2s;animation-delay:-.2s;}");
         sb.append(".wx-ov .d3{left:44%;-webkit-animation-duration:1.05s;animation-duration:1.05s;");
-        sb.append("-webkit-animation-delay:.45s;animation-delay:.45s;}");
+        sb.append("-webkit-animation-delay:-.45s;animation-delay:-.45s;}");
         sb.append(".wx-ov .d4{left:58%;-webkit-animation-duration:1.25s;animation-duration:1.25s;");
-        sb.append("-webkit-animation-delay:.1s;animation-delay:.1s;}");
+        sb.append("-webkit-animation-delay:-.1s;animation-delay:-.1s;}");
         sb.append(".wx-ov .d5{left:72%;-webkit-animation-duration:1.15s;animation-duration:1.15s;");
-        sb.append("-webkit-animation-delay:.35s;animation-delay:.35s;}");
+        sb.append("-webkit-animation-delay:-.35s;animation-delay:-.35s;}");
         sb.append(".wx-ov .d6{left:86%;-webkit-animation-duration:1.4s;animation-duration:1.4s;");
-        sb.append("-webkit-animation-delay:.55s;animation-delay:.55s;}");
+        sb.append("-webkit-animation-delay:-.55s;animation-delay:-.55s;}");
         sb.append(".wx-drizzle .wx-ov .d1{-webkit-animation-duration:1.8s;animation-duration:1.8s;}");
         sb.append(".wx-drizzle .wx-ov .d2{-webkit-animation-duration:2.1s;animation-duration:2.1s;}");
         sb.append(".wx-drizzle .wx-ov .d3{-webkit-animation-duration:1.9s;animation-duration:1.9s;}");
         sb.append(".wx-drizzle .wx-ov .d4{-webkit-animation-duration:2.2s;animation-duration:2.2s;}");
-        // Snow
-        sb.append(".wx-snow .wx-ov .flake{width:6px;height:6px;border-radius:50%;");
-        sb.append("background:#e8eef5;opacity:.32;");
+        // Snow — transform only
+        sb.append(".wx-snow .wx-ov .flake{top:0;width:6px;height:6px;border-radius:50%;");
+        sb.append("background:#e8eef5;opacity:.36;");
         sb.append("-webkit-animation:wxSnow linear infinite;animation:wxSnow linear infinite;}");
         sb.append(".wx-snow .wx-ov .f1{left:14%;-webkit-animation-duration:3.2s;");
         sb.append("animation-duration:3.2s;}");
         sb.append(".wx-snow .wx-ov .f2{left:32%;width:5px;height:5px;");
         sb.append("-webkit-animation-duration:3.8s;animation-duration:3.8s;");
-        sb.append("-webkit-animation-delay:.5s;animation-delay:.5s;}");
+        sb.append("-webkit-animation-delay:-.5s;animation-delay:-.5s;}");
         sb.append(".wx-snow .wx-ov .f3{left:50%;width:7px;height:7px;");
         sb.append("-webkit-animation-duration:3.4s;animation-duration:3.4s;");
-        sb.append("-webkit-animation-delay:1s;animation-delay:1s;}");
+        sb.append("-webkit-animation-delay:-1s;animation-delay:-1s;}");
         sb.append(".wx-snow .wx-ov .f4{left:68%;");
         sb.append("-webkit-animation-duration:4s;animation-duration:4s;");
-        sb.append("-webkit-animation-delay:.3s;animation-delay:.3s;}");
+        sb.append("-webkit-animation-delay:-.3s;animation-delay:-.3s;}");
         sb.append(".wx-snow .wx-ov .f5{left:84%;width:4px;height:4px;");
         sb.append("-webkit-animation-duration:3.6s;animation-duration:3.6s;");
-        sb.append("-webkit-animation-delay:1.4s;animation-delay:1.4s;}");
-        // Thunder flash
+        sb.append("-webkit-animation-delay:-1.4s;animation-delay:-1.4s;}");
+        // Thunder flash — opacity only (single property)
         sb.append(".wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
         sb.append("background:#dce9ff;opacity:0;");
         sb.append("-webkit-animation:wxFlash 4.5s ease-in-out infinite;");
@@ -928,65 +942,69 @@ public class MainActivity extends Activity {
         sb.append(".day-wx.wx-clear .wx-ov .ray{display:none;}");
         sb.append(".day-wx.wx-cloudy .wx-ov .cloud{border-radius:10px;background:#9eb4c8;");
         sb.append("opacity:.22;height:8px;}");
-        sb.append(".day-wx.wx-cloudy .wx-ov .c1{left:-40%;top:30%;width:70%;");
-        sb.append("-webkit-animation:wxDrift 12s linear infinite;");
-        sb.append("animation:wxDrift 12s linear infinite;}");
-        sb.append(".day-wx.wx-cloudy .wx-ov .c2{left:20%;top:55%;width:80%;");
-        sb.append("-webkit-animation:wxDrift 16s linear infinite reverse;");
-        sb.append("animation:wxDrift 16s linear infinite reverse;}");
-        sb.append(".day-wx .wx-ov .drop{width:1px;height:8px;background:#8ec7ff;opacity:.4;");
+        sb.append(".day-wx.wx-cloudy .wx-ov .c1,.day-wx.wx-cloudy .wx-ov .c1b{");
+        sb.append("left:-55%;top:30%;width:60%;");
+        sb.append("-webkit-animation:wxDrift 14s linear infinite;");
+        sb.append("animation:wxDrift 14s linear infinite;}");
+        sb.append(".day-wx.wx-cloudy .wx-ov .c1b{-webkit-animation-delay:-7s;animation-delay:-7s;}");
+        sb.append(".day-wx.wx-cloudy .wx-ov .c2,.day-wx.wx-cloudy .wx-ov .c2b{");
+        sb.append("left:-45%;top:55%;width:70%;");
+        sb.append("-webkit-animation:wxDrift 18s linear infinite;");
+        sb.append("animation:wxDrift 18s linear infinite;}");
+        sb.append(".day-wx.wx-cloudy .wx-ov .c2b{-webkit-animation-delay:-9s;animation-delay:-9s;}");
+        sb.append(".day-wx .wx-ov .drop{top:0;width:1px;height:8px;background:#8ec7ff;opacity:.45;");
         sb.append("-webkit-animation:wxFall linear infinite;animation:wxFall linear infinite;}");
         sb.append(".day-wx .wx-ov .d2,.day-wx .wx-ov .d4,.day-wx .wx-ov .d5,.day-wx .wx-ov .d6{");
         sb.append("display:none;}");
         sb.append(".day-wx .wx-ov .d1{left:30%;-webkit-animation-duration:1.2s;");
         sb.append("animation-duration:1.2s;}");
         sb.append(".day-wx .wx-ov .d3{left:65%;-webkit-animation-duration:1.4s;");
-        sb.append("animation-duration:1.4s;-webkit-animation-delay:.3s;animation-delay:.3s;}");
-        sb.append(".day-wx.wx-snow .wx-ov .flake{width:3px;height:3px;border-radius:50%;");
-        sb.append("background:#e8eef5;opacity:.4;");
+        sb.append("animation-duration:1.4s;-webkit-animation-delay:-.3s;animation-delay:-.3s;}");
+        sb.append(".day-wx.wx-snow .wx-ov .flake{top:0;width:3px;height:3px;border-radius:50%;");
+        sb.append("background:#e8eef5;opacity:.45;");
         sb.append("-webkit-animation:wxSnow linear infinite;animation:wxSnow linear infinite;}");
         sb.append(".day-wx.wx-snow .wx-ov .f2,.day-wx.wx-snow .wx-ov .f4,");
         sb.append(".day-wx.wx-snow .wx-ov .f5{display:none;}");
         sb.append(".day-wx.wx-snow .wx-ov .f1{left:28%;-webkit-animation-duration:2.8s;");
         sb.append("animation-duration:2.8s;}");
         sb.append(".day-wx.wx-snow .wx-ov .f3{left:62%;-webkit-animation-duration:3.2s;");
-        sb.append("animation-duration:3.2s;-webkit-animation-delay:.6s;animation-delay:.6s;}");
+        sb.append("animation-duration:3.2s;-webkit-animation-delay:-.6s;animation-delay:-.6s;}");
         sb.append(".day-wx.wx-fog .wx-ov .fog{left:-20%;height:4px;background:#c5d0dc;");
         sb.append("opacity:.25;border-radius:4px;}");
         sb.append(".day-wx.wx-fog .wx-ov .f1{top:30%;width:70%;");
         sb.append("-webkit-animation:wxFog 8s ease-in-out infinite;");
         sb.append("animation:wxFog 8s ease-in-out infinite;}");
         sb.append(".day-wx.wx-fog .wx-ov .f2{top:55%;width:80%;");
-        sb.append("-webkit-animation:wxFog 10s ease-in-out infinite .8s;");
-        sb.append("animation:wxFog 10s ease-in-out infinite .8s;}");
+        sb.append("-webkit-animation:wxFog 10s ease-in-out infinite;");
+        sb.append("animation:wxFog 10s ease-in-out infinite;");
+        sb.append("-webkit-animation-delay:-3s;animation-delay:-3s;}");
         sb.append(".day-wx.wx-fog .wx-ov .f3{display:none;}");
         sb.append(".day-wx.wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
         sb.append("background:#dce9ff;opacity:0;");
         sb.append("-webkit-animation:wxFlash 4.5s ease-in-out infinite;");
         sb.append("animation:wxFlash 4.5s ease-in-out infinite;}");
-        sb.append("@-webkit-keyframes wxSun{0%,100%{opacity:.22;");
-        sb.append("-webkit-transform:scale(1);}50%{opacity:.38;-webkit-transform:scale(1.08);}}");
-        sb.append("@keyframes wxSun{0%,100%{opacity:.22;transform:scale(1);}");
-        sb.append("50%{opacity:.38;transform:scale(1.08);}}");
+        // Keyframes: one property each where possible (KitKat software WebView).
+        sb.append("@-webkit-keyframes wxSun{0%,100%{-webkit-transform:scale(1);}");
+        sb.append("50%{-webkit-transform:scale(1.1);}}");
+        sb.append("@keyframes wxSun{0%,100%{transform:scale(1);}50%{transform:scale(1.1);}}");
         sb.append("@-webkit-keyframes wxRay{0%,100%{opacity:.12;}50%{opacity:.26;}}");
         sb.append("@keyframes wxRay{0%,100%{opacity:.12;}50%{opacity:.26;}}");
+        // Drift ~3.2× element width so a ~50%-parent cloud fully exits before reset.
         sb.append("@-webkit-keyframes wxDrift{0%{-webkit-transform:translateX(0);}");
-        sb.append("100%{-webkit-transform:translateX(28%);}}");
-        sb.append("@keyframes wxDrift{0%{transform:translateX(0);}100%{transform:translateX(28%);}}");
-        sb.append("@-webkit-keyframes wxFog{0%,100%{opacity:.1;");
-        sb.append("-webkit-transform:translateX(0);}50%{opacity:.22;");
-        sb.append("-webkit-transform:translateX(12%);}}");
-        sb.append("@keyframes wxFog{0%,100%{opacity:.1;transform:translateX(0);}");
-        sb.append("50%{opacity:.22;transform:translateX(12%);}}");
-        sb.append("@-webkit-keyframes wxFall{0%{-webkit-transform:translateY(-20%);opacity:0;}");
-        sb.append("15%{opacity:.4;}100%{-webkit-transform:translateY(120%);opacity:0;}}");
-        sb.append("@keyframes wxFall{0%{transform:translateY(-20%);opacity:0;}");
-        sb.append("15%{opacity:.4;}100%{transform:translateY(120%);opacity:0;}}");
-        sb.append("@-webkit-keyframes wxSnow{0%{-webkit-transform:translateY(-20%) translateX(0);");
-        sb.append("opacity:0;}20%{opacity:.4;}100%{-webkit-transform:translateY(130%) ");
-        sb.append("translateX(8px);opacity:0;}}");
-        sb.append("@keyframes wxSnow{0%{transform:translateY(-20%) translateX(0);opacity:0;}");
-        sb.append("20%{opacity:.4;}100%{transform:translateY(130%) translateX(8px);opacity:0;}}");
+        sb.append("100%{-webkit-transform:translateX(320%);}}");
+        sb.append("@keyframes wxDrift{0%{transform:translateX(0);}100%{transform:translateX(320%);}}");
+        sb.append("@-webkit-keyframes wxFog{0%,100%{-webkit-transform:translateX(0);}");
+        sb.append("50%{-webkit-transform:translateX(14%);}}");
+        sb.append("@keyframes wxFog{0%,100%{transform:translateX(0);}");
+        sb.append("50%{transform:translateX(14%);}}");
+        sb.append("@-webkit-keyframes wxFall{0%{-webkit-transform:translateY(-30%);}");
+        sb.append("100%{-webkit-transform:translateY(140%);}}");
+        sb.append("@keyframes wxFall{0%{transform:translateY(-30%);}");
+        sb.append("100%{transform:translateY(140%);}}");
+        sb.append("@-webkit-keyframes wxSnow{0%{-webkit-transform:translateY(-30%) translateX(0);}");
+        sb.append("100%{-webkit-transform:translateY(140%) translateX(10px);}}");
+        sb.append("@keyframes wxSnow{0%{transform:translateY(-30%) translateX(0);}");
+        sb.append("100%{transform:translateY(140%) translateX(10px);}}");
         sb.append("@-webkit-keyframes wxFlash{0%,86%,100%{opacity:0;}88%{opacity:.22;}");
         sb.append("90%{opacity:0;}92%{opacity:.16;}94%{opacity:0;}}");
         sb.append("@keyframes wxFlash{0%,86%,100%{opacity:0;}88%{opacity:.22;}");
@@ -999,11 +1017,18 @@ public class MainActivity extends Activity {
         sb.append("var z=(el.value||'').replace(/\\D/g,'');");
         sb.append("if(z.length!==5){alert('Enter a 5-digit US ZIP');return false;}");
         sb.append("Kiosk.setWeatherZip(z);return false;}");
-        // Keep today pinned at the top of the scroll pane after every reload.
+        // Keep today pinned; fully tear down + remount overlays so CSS timelines restart.
         sb.append("function pinToday(){var s=document.getElementById('calScroll');");
         sb.append("if(s){s.scrollTop=0;}}");
+        sb.append("function restartWxOverlays(){");
+        sb.append("var ovs=document.querySelectorAll('.wx-ov');");
+        sb.append("for(var i=0;i<ovs.length;i++){");
+        sb.append("var ov=ovs[i],p=ov.parentNode;if(!p){continue;}");
+        sb.append("var n=ov.cloneNode(true);p.replaceChild(n,ov);");
+        sb.append("}}");
+        sb.append("function onKioskReady(){pinToday();restartWxOverlays();}");
         sb.append("</script>");
-        sb.append("</head><body onload='pinToday()'><div class='wrap'><div class='main'><div class='main-inner'>");
+        sb.append("</head><body onload='onKioskReady()'><div class='wrap'><div class='main'><div class='main-inner'>");
         sb.append("<div class='cal-scroll' id='calScroll'>");
         sb.append("<h1>Family Calendar</h1>");
         sb.append("<div class='meta'>Today + future · ")
@@ -1391,6 +1416,12 @@ public class MainActivity extends Activity {
                         handler.post(new Runnable() {
                             @Override
                             public void run() {
+                                // Tear down the previous page so CSS animations do not
+                                // linger frozen under the next forecast render.
+                                if (webView != null) {
+                                    webView.stopLoading();
+                                    webView.clearCache(true);
+                                }
                                 showStatusHtml(
                                         "Updating weather",
                                         "Loading forecast for " + geo.label + "…",
