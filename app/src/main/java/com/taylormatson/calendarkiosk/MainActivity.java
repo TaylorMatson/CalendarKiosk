@@ -684,7 +684,7 @@ public class MainActivity extends Activity {
         return "wx-cloudy";
     }
 
-    /** Lightweight CSS particles for Today/Tomorrow panes (transform/opacity only). */
+    /** Lightweight CSS overlays for Today/Tomorrow panes (KitKat-safe). */
     private static String weatherOverlayMarkup(String state) {
         if ("wx-clear".equals(state)) {
             return "<div class='wx-ov' aria-hidden='true'><span class='sun'></span>"
@@ -1017,54 +1017,25 @@ public class MainActivity extends Activity {
         sb.append("-webkit-animation:wxFog 10s ease-in-out infinite;");
         sb.append("animation:wxFog 10s ease-in-out infinite;");
         sb.append("-webkit-animation-delay:-2s;animation-delay:-2s;}");
-        // Rain / drizzle / snow: scrolling streak sheet on the overlay itself.
-        // background-position only (like cloud drift). No drop <span>s = no TODAY ticks.
-        sb.append(".wx-rain .wx-ov,.wx-drizzle .wx-ov,.wx-thunder .wx-ov,.wx-snow .wx-ov,");
-        sb.append(".day-wx.wx-rain .wx-ov,.day-wx.wx-drizzle .wx-ov,.day-wx.wx-thunder .wx-ov,");
-        sb.append(".day-wx.wx-snow .wx-ov{");
-        sb.append("background-repeat:repeat;");
-        sb.append("-webkit-animation:wxRainSheet 0.85s linear infinite;");
-        sb.append("animation:wxRainSheet 0.85s linear infinite;}");
-        sb.append(".wx-rain .wx-ov,.day-wx.wx-rain .wx-ov,.wx-thunder .wx-ov,");
-        sb.append(".day-wx.wx-thunder .wx-ov{");
-        sb.append("background-image:-webkit-repeating-linear-gradient(top,");
-        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 4px,");
-        sb.append("rgba(142,199,255,0.42) 4px,rgba(142,199,255,0.42) 7px,");
-        sb.append("rgba(142,199,255,0) 7px,rgba(142,199,255,0) 16px);");
-        sb.append("background-image:repeating-linear-gradient(180deg,");
-        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 4px,");
-        sb.append("rgba(142,199,255,0.42) 4px,rgba(142,199,255,0.42) 7px,");
-        sb.append("rgba(142,199,255,0) 7px,rgba(142,199,255,0) 16px);");
-        sb.append("background-size:8px 16px;-webkit-background-size:8px 16px;}");
+        // Rain / drizzle / snow: opacity-only wash — NO lines, NO drop nodes.
+        // KitKat software WebView parks line particles and streak sheets as static
+        // ticks over the TODAY label; opacity pulse matches working wxFlash/wxRay.
+        sb.append(".wx-rain .wx-ov,.wx-drizzle .wx-ov,.wx-thunder .wx-ov,");
+        sb.append(".day-wx.wx-rain .wx-ov,.day-wx.wx-drizzle .wx-ov,.day-wx.wx-thunder .wx-ov{");
+        sb.append("background-color:rgba(100,160,220,0.14);");
+        sb.append("-webkit-animation:wxRainWash 2.4s ease-in-out infinite;");
+        sb.append("animation:wxRainWash 2.4s ease-in-out infinite;}");
         sb.append(".wx-drizzle .wx-ov,.day-wx.wx-drizzle .wx-ov{");
-        sb.append("background-image:-webkit-repeating-linear-gradient(top,");
-        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 6px,");
-        sb.append("rgba(142,199,255,0.28) 6px,rgba(142,199,255,0.28) 8px,");
-        sb.append("rgba(142,199,255,0) 8px,rgba(142,199,255,0) 20px);");
-        sb.append("background-image:repeating-linear-gradient(180deg,");
-        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 6px,");
-        sb.append("rgba(142,199,255,0.28) 6px,rgba(142,199,255,0.28) 8px,");
-        sb.append("rgba(142,199,255,0) 8px,rgba(142,199,255,0) 20px);");
-        sb.append("background-size:10px 20px;-webkit-background-size:10px 20px;");
-        sb.append("-webkit-animation-duration:1.35s;animation-duration:1.35s;}");
+        sb.append("background-color:rgba(100,160,220,0.08);}");
         sb.append(".wx-snow .wx-ov,.day-wx.wx-snow .wx-ov{");
-        sb.append("background-image:-webkit-repeating-radial-gradient(circle,");
-        sb.append("rgba(232,238,245,0.4) 0px,rgba(232,238,245,0.4) 1px,");
-        sb.append("transparent 2px,transparent 12px);");
-        sb.append("background-image:repeating-radial-gradient(circle,");
-        sb.append("rgba(232,238,245,0.4) 0px,rgba(232,238,245,0.4) 1px,");
-        sb.append("transparent 2px,transparent 12px);");
-        sb.append("background-size:14px 16px;-webkit-background-size:14px 16px;");
-        sb.append("-webkit-animation-duration:2s;animation-duration:2s;}");
+        sb.append("background-color:rgba(220,230,240,0.1);");
+        sb.append("-webkit-animation:wxRainWash 3.2s ease-in-out infinite;");
+        sb.append("animation:wxRainWash 3.2s ease-in-out infinite;}");
         sb.append(".day-wx.wx-rain .wx-ov,.day-wx.wx-drizzle .wx-ov,.day-wx.wx-thunder .wx-ov,");
-        sb.append(".day-wx.wx-snow .wx-ov{opacity:.65;");
-        sb.append("-webkit-animation-duration:1.05s;animation-duration:1.05s;}");
-        // Never show legacy drop/flake nodes as parked ticks.
+        sb.append(".day-wx.wx-snow .wx-ov{background-color:rgba(100,160,220,0.18);}");
         sb.append(".wx-ov .drop,.wx-ov .flake{display:none!important;visibility:hidden!important;}");
-        sb.append("@-webkit-keyframes wxRainSheet{0%{background-position:0 0;}");
-        sb.append("100%{background-position:0 16px;}}");
-        sb.append("@keyframes wxRainSheet{0%{background-position:0 0;}");
-        sb.append("100%{background-position:0 16px;}}");
+        sb.append("@-webkit-keyframes wxRainWash{0%,100%{opacity:.45;}50%{opacity:.9;}}");
+        sb.append("@keyframes wxRainWash{0%,100%{opacity:.45;}50%{opacity:.9;}}");
         // Thunder flash — opacity only (single property)
         sb.append(".wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
         sb.append("background:#dce9ff;opacity:0;");
