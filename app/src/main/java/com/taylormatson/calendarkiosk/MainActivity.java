@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Color;
+import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -95,6 +96,8 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean pageReady;
     private int retryAttempt;
+    private MediaPlayer chimePlayer;
+    private long lastChimeAtMs;
     private double weatherLat = DEFAULT_LAT;
     private double weatherLon = DEFAULT_LON;
     private String weatherLabel = DEFAULT_LOCATION_LABEL;
@@ -266,6 +269,8 @@ public class MainActivity extends Activity {
                                 scheduleRetry();
                             } else {
                                 clearRetry();
+                                // Live ICS refresh succeeded (incl. recovery after offline retry).
+                                playKioskChime();
                             }
                         } catch (Exception writeErr) {
                             showStatusHtml(
@@ -300,6 +305,47 @@ public class MainActivity extends Activity {
     private void clearRetry() {
         handler.removeCallbacks(retryRunnable);
         retryAttempt = 0;
+    }
+
+    /** Quiet soft chime for ZIP set / successful calendar refresh (KitKat MediaPlayer). */
+    private void playKioskChime() {
+        long now = System.currentTimeMillis();
+        if (now - lastChimeAtMs < 900L) {
+            return;
+        }
+        lastChimeAtMs = now;
+        try {
+            if (chimePlayer != null) {
+                try {
+                    chimePlayer.release();
+                } catch (Exception ignored) {
+                    // best-effort
+                }
+                chimePlayer = null;
+            }
+            MediaPlayer player = MediaPlayer.create(this, R.raw.kiosk_chime);
+            if (player == null) {
+                return;
+            }
+            chimePlayer = player;
+            player.setVolume(0.28f, 0.28f);
+            player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override
+                public void onCompletion(MediaPlayer mp) {
+                    try {
+                        mp.release();
+                    } catch (Exception ignored) {
+                        // best-effort
+                    }
+                    if (chimePlayer == mp) {
+                        chimePlayer = null;
+                    }
+                }
+            });
+            player.start();
+        } catch (Exception ignored) {
+            // Audio is optional; never fail the kiosk UI for a chime.
+        }
     }
 
     private File icsCacheFile() {
@@ -684,7 +730,7 @@ public class MainActivity extends Activity {
         return "wx-cloudy";
     }
 
-    /** Lightweight CSS particles for Today/Tomorrow panes (transform/opacity only). */
+    /** Lightweight CSS overlays for Today/Tomorrow panes (KitKat-safe). */
     private static String weatherOverlayMarkup(String state) {
         if ("wx-clear".equals(state)) {
             return "<div class='wx-ov' aria-hidden='true'><span class='sun'></span>"
@@ -703,24 +749,23 @@ public class MainActivity extends Activity {
         }
         if ("wx-drizzle".equals(state)) {
             return "<div class='wx-ov' aria-hidden='true'><span class='drop d1'></span>"
-                    + "<span class='drop d2'></span><span class='drop d3'></span>"
-                    + "<span class='drop d4'></span></div>";
+                    + "<span class='drop d2'></span><span class='drop d3'></span></div>";
         }
         if ("wx-rain".equals(state)) {
+            // Four drops (not six): fewer timelines = stabler on KitKat software WebView.
             return "<div class='wx-ov' aria-hidden='true'><span class='drop d1'></span>"
                     + "<span class='drop d2'></span><span class='drop d3'></span>"
-                    + "<span class='drop d4'></span><span class='drop d5'></span>"
-                    + "<span class='drop d6'></span></div>";
+                    + "<span class='drop d4'></span></div>";
         }
         if ("wx-snow".equals(state)) {
             return "<div class='wx-ov' aria-hidden='true'><span class='flake f1'></span>"
                     + "<span class='flake f2'></span><span class='flake f3'></span>"
-                    + "<span class='flake f4'></span><span class='flake f5'></span></div>";
+                    + "<span class='flake f4'></span></div>";
         }
         if ("wx-thunder".equals(state)) {
             return "<div class='wx-ov' aria-hidden='true'><span class='flash'></span>"
-                    + "<span class='drop d1'></span><span class='drop d3'></span>"
-                    + "<span class='drop d5'></span></div>";
+                    + "<span class='drop d1'></span><span class='drop d2'></span>"
+                    + "<span class='drop d3'></span></div>";
         }
         return "<div class='wx-ov' aria-hidden='true'></div>";
     }
@@ -970,9 +1015,9 @@ public class MainActivity extends Activity {
         sb.append(".weather .pane{display:table-cell;vertical-align:middle;width:50%;");
         sb.append("padding:8px 16px;position:relative;overflow:hidden;}");
         sb.append(".weather .pane + .pane{border-left:1px solid #2a3540;}");
-        sb.append(".weather .pane .pane-body{position:relative;z-index:1;}");
-        sb.append(".weather .pane .when{font-size:16px;letter-spacing:.04em;text-transform:uppercase;");
-        sb.append("color:#8ab4f8;margin:0 0 10px;}");
+        sb.append(".weather .pane .when{position:relative;z-index:3;font-size:16px;");
+        sb.append("letter-spacing:.04em;text-transform:uppercase;color:#8ab4f8;");
+        sb.append("margin:0 0 10px;padding:2px 0;background:#152032;}");
         sb.append(".weather .pane .ico{font-size:36px;margin-right:10px;vertical-align:middle;}");
         sb.append(".weather .pane .temp{font-size:84px;font-weight:600;line-height:1;");
         sb.append("vertical-align:middle;}");
@@ -980,10 +1025,12 @@ public class MainActivity extends Activity {
         sb.append(".weather .pane .hl{font-size:20px;opacity:.85;}");
         sb.append(".weather .pane .wind{font-size:18px;opacity:.75;margin-top:6px;}");
         // Weather-state overlays: KitKat-safe.
-        // Prefer a single animated property per element (software WebView freezes when
-        // transform+opacity share one keyframe). Rain/snow = transform only.
+        // Rain overlays start below TODAY so a stalled frame cannot park on the label.
         sb.append(".weather .pane .wx-ov{position:absolute;left:0;top:0;right:0;bottom:0;");
         sb.append("z-index:0;overflow:hidden;pointer-events:none;}");
+        sb.append(".weather .pane.wx-rain .wx-ov,.weather .pane.wx-drizzle .wx-ov,");
+        sb.append(".weather .pane.wx-thunder .wx-ov,.weather .pane.wx-snow .wx-ov{top:48px;}");
+        sb.append(".weather .pane .pane-body{position:relative;z-index:2;}");
         sb.append(".wx-ov .sun,.wx-ov .ray,.wx-ov .cloud,.wx-ov .fog,.wx-ov .drop,");
         sb.append(".wx-ov .flake,.wx-ov .flash{position:absolute;display:block;");
         sb.append("-webkit-animation-fill-mode:none;animation-fill-mode:none;");
@@ -1027,47 +1074,38 @@ public class MainActivity extends Activity {
         sb.append("-webkit-animation:wxFog 10s ease-in-out infinite;");
         sb.append("animation:wxFog 10s ease-in-out infinite;");
         sb.append("-webkit-animation-delay:-2s;animation-delay:-2s;}");
-        // Rain + drizzle + thunder — transform-only fall; constant opacity (no freeze).
-        sb.append(".wx-rain .wx-ov .drop,.wx-drizzle .wx-ov .drop,.wx-thunder .wx-ov .drop{");
-        sb.append("top:0;width:2px;background:#8ec7ff;border-radius:1px;opacity:.4;");
-        sb.append("-webkit-animation:wxFall linear infinite;animation:wxFall linear infinite;}");
-        sb.append(".wx-drizzle .wx-ov .drop{width:1px;opacity:.28;height:14px;}");
-        sb.append(".wx-rain .wx-ov .drop{height:22px;}");
-        sb.append(".wx-thunder .wx-ov .drop{height:20px;opacity:.32;}");
-        sb.append(".wx-ov .d1{left:12%;-webkit-animation-duration:1.1s;animation-duration:1.1s;}");
-        sb.append(".wx-ov .d2{left:28%;-webkit-animation-duration:1.35s;animation-duration:1.35s;");
-        sb.append("-webkit-animation-delay:-.2s;animation-delay:-.2s;}");
-        sb.append(".wx-ov .d3{left:44%;-webkit-animation-duration:1.05s;animation-duration:1.05s;");
-        sb.append("-webkit-animation-delay:-.45s;animation-delay:-.45s;}");
-        sb.append(".wx-ov .d4{left:58%;-webkit-animation-duration:1.25s;animation-duration:1.25s;");
-        sb.append("-webkit-animation-delay:-.1s;animation-delay:-.1s;}");
-        sb.append(".wx-ov .d5{left:72%;-webkit-animation-duration:1.15s;animation-duration:1.15s;");
-        sb.append("-webkit-animation-delay:-.35s;animation-delay:-.35s;}");
-        sb.append(".wx-ov .d6{left:86%;-webkit-animation-duration:1.4s;animation-duration:1.4s;");
-        sb.append("-webkit-animation-delay:-.55s;animation-delay:-.55s;}");
-        sb.append(".wx-drizzle .wx-ov .d1{-webkit-animation-duration:1.8s;animation-duration:1.8s;}");
-        sb.append(".wx-drizzle .wx-ov .d2{-webkit-animation-duration:2.1s;animation-duration:2.1s;}");
-        sb.append(".wx-drizzle .wx-ov .d3{-webkit-animation-duration:1.9s;animation-duration:1.9s;}");
-        sb.append(".wx-drizzle .wx-ov .d4{-webkit-animation-duration:2.2s;animation-duration:2.2s;}");
-        // Snow — transform only
-        sb.append(".wx-snow .wx-ov .flake{top:0;width:6px;height:6px;border-radius:50%;");
-        sb.append("background:#e8eef5;opacity:.36;");
-        sb.append("-webkit-animation:wxSnow linear infinite;animation:wxSnow linear infinite;}");
-        sb.append(".wx-snow .wx-ov .f1{left:14%;-webkit-animation-duration:3.2s;");
-        sb.append("animation-duration:3.2s;}");
-        sb.append(".wx-snow .wx-ov .f2{left:32%;width:5px;height:5px;");
-        sb.append("-webkit-animation-duration:3.8s;animation-duration:3.8s;");
-        sb.append("-webkit-animation-delay:-.5s;animation-delay:-.5s;}");
-        sb.append(".wx-snow .wx-ov .f3{left:50%;width:7px;height:7px;");
-        sb.append("-webkit-animation-duration:3.4s;animation-duration:3.4s;");
-        sb.append("-webkit-animation-delay:-1s;animation-delay:-1s;}");
-        sb.append(".wx-snow .wx-ov .f4{left:68%;");
-        sb.append("-webkit-animation-duration:4s;animation-duration:4s;");
-        sb.append("-webkit-animation-delay:-.3s;animation-delay:-.3s;}");
-        sb.append(".wx-snow .wx-ov .f5{left:84%;width:4px;height:4px;");
-        sb.append("-webkit-animation-duration:3.6s;animation-duration:3.6s;");
-        sb.append("-webkit-animation-delay:-1.4s;animation-delay:-1.4s;}");
-        // Thunder flash — opacity only (single property)
+        // Rain / drizzle / thunder / snow — discrete falling particles.
+        // CSS keyframe loops freeze on KitKat software WebView; JS drives
+        // translate3d each tick (transform only; opacity stays constant).
+        sb.append(".wx-rain .wx-ov .drop,.wx-drizzle .wx-ov .drop,.wx-thunder .wx-ov .drop,");
+        sb.append(".day-wx .wx-ov .drop{");
+        sb.append("top:0;left:18%;width:2px;height:18px;background:#8ec7ff;border-radius:1px;");
+        sb.append("opacity:.42;");
+        sb.append("-webkit-animation:none!important;animation:none!important;");
+        sb.append("-webkit-transform:translate3d(0,-40px,0);transform:translate3d(0,-40px,0);}");
+        sb.append(".wx-drizzle .wx-ov .drop{width:1px;height:12px;opacity:.32;}");
+        sb.append(".wx-thunder .wx-ov .drop{height:16px;opacity:.36;}");
+        sb.append(".wx-rain .wx-ov .d1,.wx-drizzle .wx-ov .d1,.wx-thunder .wx-ov .d1{left:18%;}");
+        sb.append(".wx-rain .wx-ov .d2,.wx-drizzle .wx-ov .d2,.wx-thunder .wx-ov .d2{left:38%;}");
+        sb.append(".wx-rain .wx-ov .d3,.wx-drizzle .wx-ov .d3,.wx-thunder .wx-ov .d3{left:58%;}");
+        sb.append(".wx-rain .wx-ov .d4{left:78%;}");
+        sb.append(".wx-snow .wx-ov .flake,.day-wx.wx-snow .wx-ov .flake{");
+        sb.append("top:0;width:6px;height:6px;border-radius:50%;background:#e8eef5;opacity:.4;");
+        sb.append("-webkit-animation:none!important;animation:none!important;");
+        sb.append("-webkit-transform:translate3d(0,-40px,0);transform:translate3d(0,-40px,0);}");
+        sb.append(".wx-snow .wx-ov .f1{left:16%;}");
+        sb.append(".wx-snow .wx-ov .f2{left:36%;width:5px;height:5px;}");
+        sb.append(".wx-snow .wx-ov .f3{left:56%;width:7px;height:7px;}");
+        sb.append(".wx-snow .wx-ov .f4{left:76%;}");
+        sb.append(".day-wx .wx-ov .drop{width:1px;height:7px;opacity:.45;}");
+        sb.append(".day-wx .wx-ov .d1{left:30%;}");
+        sb.append(".day-wx .wx-ov .d2{left:55%;}");
+        sb.append(".day-wx .wx-ov .d3,.day-wx .wx-ov .d4{display:none;}");
+        sb.append(".day-wx.wx-snow .wx-ov .flake{width:3px;height:3px;}");
+        sb.append(".day-wx.wx-snow .wx-ov .f1{left:28%;}");
+        sb.append(".day-wx.wx-snow .wx-ov .f2{left:62%;}");
+        sb.append(".day-wx.wx-snow .wx-ov .f3,.day-wx.wx-snow .wx-ov .f4{display:none;}");
+        // Thunder flash — opacity only (single property); drops are separate.
         sb.append(".wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
         sb.append("background:#dce9ff;opacity:0;");
         sb.append("-webkit-animation:wxFlash 4.5s ease-in-out infinite;");
@@ -1090,23 +1128,6 @@ public class MainActivity extends Activity {
         sb.append("-webkit-animation:wxDrift 18s linear infinite;");
         sb.append("animation:wxDrift 18s linear infinite;}");
         sb.append(".day-wx.wx-cloudy .wx-ov .c2b{-webkit-animation-delay:-9s;animation-delay:-9s;}");
-        sb.append(".day-wx .wx-ov .drop{top:0;width:1px;height:8px;background:#8ec7ff;opacity:.45;");
-        sb.append("-webkit-animation:wxFall linear infinite;animation:wxFall linear infinite;}");
-        sb.append(".day-wx .wx-ov .d2,.day-wx .wx-ov .d4,.day-wx .wx-ov .d5,.day-wx .wx-ov .d6{");
-        sb.append("display:none;}");
-        sb.append(".day-wx .wx-ov .d1{left:30%;-webkit-animation-duration:1.2s;");
-        sb.append("animation-duration:1.2s;}");
-        sb.append(".day-wx .wx-ov .d3{left:65%;-webkit-animation-duration:1.4s;");
-        sb.append("animation-duration:1.4s;-webkit-animation-delay:-.3s;animation-delay:-.3s;}");
-        sb.append(".day-wx.wx-snow .wx-ov .flake{top:0;width:3px;height:3px;border-radius:50%;");
-        sb.append("background:#e8eef5;opacity:.45;");
-        sb.append("-webkit-animation:wxSnow linear infinite;animation:wxSnow linear infinite;}");
-        sb.append(".day-wx.wx-snow .wx-ov .f2,.day-wx.wx-snow .wx-ov .f4,");
-        sb.append(".day-wx.wx-snow .wx-ov .f5{display:none;}");
-        sb.append(".day-wx.wx-snow .wx-ov .f1{left:28%;-webkit-animation-duration:2.8s;");
-        sb.append("animation-duration:2.8s;}");
-        sb.append(".day-wx.wx-snow .wx-ov .f3{left:62%;-webkit-animation-duration:3.2s;");
-        sb.append("animation-duration:3.2s;-webkit-animation-delay:-.6s;animation-delay:-.6s;}");
         sb.append(".day-wx.wx-fog .wx-ov .fog{left:-20%;height:4px;background:#c5d0dc;");
         sb.append("opacity:.25;border-radius:4px;}");
         sb.append(".day-wx.wx-fog .wx-ov .f1{top:30%;width:70%;");
@@ -1121,7 +1142,7 @@ public class MainActivity extends Activity {
         sb.append("background:#dce9ff;opacity:0;");
         sb.append("-webkit-animation:wxFlash 4.5s ease-in-out infinite;");
         sb.append("animation:wxFlash 4.5s ease-in-out infinite;}");
-        // Keyframes: one property each where possible (KitKat software WebView).
+        // Keyframes: one property each (KitKat software WebView).
         sb.append("@-webkit-keyframes wxSun{0%,100%{-webkit-transform:scale(1);}");
         sb.append("50%{-webkit-transform:scale(1.1);}}");
         sb.append("@keyframes wxSun{0%,100%{transform:scale(1);}50%{transform:scale(1.1);}}");
@@ -1135,14 +1156,6 @@ public class MainActivity extends Activity {
         sb.append("50%{-webkit-transform:translateX(14%);}}");
         sb.append("@keyframes wxFog{0%,100%{transform:translateX(0);}");
         sb.append("50%{transform:translateX(14%);}}");
-        sb.append("@-webkit-keyframes wxFall{0%{-webkit-transform:translateY(-30%);}");
-        sb.append("100%{-webkit-transform:translateY(140%);}}");
-        sb.append("@keyframes wxFall{0%{transform:translateY(-30%);}");
-        sb.append("100%{transform:translateY(140%);}}");
-        sb.append("@-webkit-keyframes wxSnow{0%{-webkit-transform:translateY(-30%) translateX(0);}");
-        sb.append("100%{-webkit-transform:translateY(140%) translateX(10px);}}");
-        sb.append("@keyframes wxSnow{0%{transform:translateY(-30%) translateX(0);}");
-        sb.append("100%{transform:translateY(140%) translateX(10px);}}");
         sb.append("@-webkit-keyframes wxFlash{0%,86%,100%{opacity:0;}88%{opacity:.22;}");
         sb.append("90%{opacity:0;}92%{opacity:.16;}94%{opacity:0;}}");
         sb.append("@keyframes wxFlash{0%,86%,100%{opacity:0;}88%{opacity:.22;}");
@@ -1155,15 +1168,68 @@ public class MainActivity extends Activity {
         sb.append("var z=(el.value||'').replace(/\\D/g,'');");
         sb.append("if(z.length!==5){alert('Enter a 5-digit US ZIP');return false;}");
         sb.append("Kiosk.setWeatherZip(z);return false;}");
-        // Keep today pinned; fully tear down + remount overlays so CSS timelines restart.
         sb.append("function pinToday(){var s=document.getElementById('calScroll');");
         sb.append("if(s){s.scrollTop=0;}}");
+        sb.append("function kickWxAnim(el){");
+        sb.append("if(!el||!el.style){return;}");
+        sb.append("el.style.webkitAnimation='none';");
+        sb.append("el.style.animation='none';");
+        sb.append("el.offsetWidth;");
+        sb.append("el.style.webkitAnimation='';");
+        sb.append("el.style.animation='';");
+        sb.append("}");
+        sb.append("function stopRainFalls(){");
+        sb.append("if(window.__rainTimer){clearInterval(window.__rainTimer);");
+        sb.append("window.__rainTimer=null;}");
+        sb.append("window.__rainParts=null;}");
+        sb.append("function startRainFalls(){");
+        sb.append("stopRainFalls();");
+        sb.append("var nodes=document.querySelectorAll('.wx-ov .drop,.wx-ov .flake');");
+        sb.append("var parts=[];");
+        sb.append("for(var i=0;i<nodes.length;i++){");
+        sb.append("var el=nodes[i];");
+        sb.append("var cs=window.getComputedStyle?window.getComputedStyle(el):null;");
+        sb.append("if(cs&&cs.display==='none'){continue;}");
+        sb.append("var ov=el.parentNode;var h=200;");
+        sb.append("if(ov&&ov.clientHeight>0){h=ov.clientHeight;}");
+        sb.append("else if(ov&&ov.parentNode&&ov.parentNode.clientHeight>0){");
+        sb.append("h=ov.parentNode.clientHeight;}");
+        sb.append("var isFlake=el.className&&(''+el.className).indexOf('flake')>=0;");
+        sb.append("var speed=(isFlake?1.4:2.8)+(i%4)*0.45;");
+        sb.append("var y=-36-((i*47)%Math.max(60,h));");
+        sb.append("el.style.webkitAnimation='none';el.style.animation='none';");
+        sb.append("var tr='translate3d(0,'+Math.round(y)+'px,0)';");
+        sb.append("el.style.webkitTransform=tr;el.style.transform=tr;");
+        sb.append("parts.push({el:el,y:y,speed:speed,max:h+24,drift:isFlake?0.15:0});");
+        sb.append("}");
+        sb.append("window.__rainParts=parts;");
+        sb.append("if(!parts.length){return;}");
+        sb.append("window.__rainTimer=setInterval(function(){");
+        sb.append("var p=window.__rainParts;if(!p){return;}");
+        sb.append("for(var j=0;j<p.length;j++){");
+        sb.append("var it=p[j];if(!it.el||!it.el.parentNode){continue;}");
+        sb.append("it.y+=it.speed;");
+        sb.append("if(it.y>it.max){it.y=-36-((j*23)%50);}");
+        sb.append("var x=it.drift?Math.round(it.y*it.drift):0;");
+        sb.append("var t='translate3d('+x+'px,'+Math.round(it.y)+'px,0)';");
+        sb.append("it.el.style.webkitTransform=t;it.el.style.transform=t;");
+        sb.append("}},40);}");
         sb.append("function restartWxOverlays(){");
+        sb.append("stopRainFalls();");
         sb.append("var ovs=document.querySelectorAll('.wx-ov');");
         sb.append("for(var i=0;i<ovs.length;i++){");
         sb.append("var ov=ovs[i],p=ov.parentNode;if(!p){continue;}");
-        sb.append("var n=ov.cloneNode(true);p.replaceChild(n,ov);");
-        sb.append("}}");
+        sb.append("var n=document.createElement('div');");
+        sb.append("n.className=ov.className;");
+        sb.append("n.setAttribute('aria-hidden','true');");
+        sb.append("n.innerHTML=ov.innerHTML;");
+        sb.append("p.replaceChild(n,ov);");
+        sb.append("kickWxAnim(n);");
+        sb.append("var kids=n.querySelectorAll('.cloud,.fog,.sun,.ray,.flash');");
+        sb.append("for(var k=0;k<kids.length;k++){kickWxAnim(kids[k]);}");
+        sb.append("}");
+        sb.append("startRainFalls();");
+        sb.append("}");
         sb.append("function onKioskReady(){pinToday();restartWxOverlays();}");
         sb.append("</script>");
         sb.append("</head><body onload='onKioskReady()'><div class='wrap'><div class='main'><div class='main-inner'>");
@@ -1464,6 +1530,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (chimePlayer != null) {
+            try {
+                chimePlayer.release();
+            } catch (Exception ignored) {
+                // best-effort
+            }
+            chimePlayer = null;
+        }
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -1568,6 +1642,7 @@ public class MainActivity extends Activity {
                                     webView.stopLoading();
                                     webView.clearCache(true);
                                 }
+                                playKioskChime();
                                 showStatusHtml(
                                         "Updating weather",
                                         "Loading forecast for " + geo.label + "…",
