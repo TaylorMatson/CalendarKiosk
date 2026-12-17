@@ -19,10 +19,12 @@ import android.webkit.WebViewClient;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
+import java.net.UnknownHostException;
 import java.net.URL;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -80,10 +82,19 @@ public class MainActivity extends Activity {
 
     private static final long REFRESH_MS = 6L * 60L * 60L * 1000L;
     private static final long PAGE_WAIT_MS = 1500L;
+    /** Fast retries after boot/DNS blips (healthy refresh stays at REFRESH_MS). */
+    private static final long[] RETRY_BACKOFF_MS = {
+            15L * 1000L,
+            30L * 1000L,
+            60L * 1000L,
+            2L * 60L * 1000L
+    };
+    private static final String ICS_CACHE_FILE = "last-good.ics";
 
     private WebView webView;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean pageReady;
+    private int retryAttempt;
     private double weatherLat = DEFAULT_LAT;
     private double weatherLon = DEFAULT_LON;
     private String weatherLabel = DEFAULT_LOCATION_LABEL;
@@ -94,6 +105,12 @@ public class MainActivity extends Activity {
         public void run() {
             loadCalendar();
             handler.postDelayed(this, REFRESH_MS);
+        }
+    };
+    private final Runnable retryRunnable = new Runnable() {
+        @Override
+        public void run() {
+            loadCalendar();
         }
     };
 
@@ -172,8 +189,22 @@ public class MainActivity extends Activity {
                 Weather weather = null;
                 Exception calendarError = null;
                 String html = null;
+                boolean usedCache = false;
+                long nextRetryMs = 0L;
                 try {
-                    String ics = unfoldIcs(fetchText(ICS_URL, "text/calendar, text/plain, */*"));
+                    String ics;
+                    try {
+                        ics = unfoldIcs(fetchText(ICS_URL, "text/calendar, text/plain, */*"));
+                        saveIcsCache(ics);
+                    } catch (Exception fetchErr) {
+                        String cached = readIcsCache();
+                        if (cached == null || cached.length() == 0) {
+                            throw fetchErr;
+                        }
+                        ics = cached;
+                        usedCache = true;
+                        calendarError = fetchErr;
+                    }
                     List<CalEvent> events = parseIcs(ics);
                     try {
                         // Wall kiosk: Nashville default or persisted ZIP → lat/lon (not device GPS).
@@ -181,21 +212,38 @@ public class MainActivity extends Activity {
                     } catch (Exception weatherErr) {
                         weather = Weather.unavailable(weatherErr, weatherLabel);
                     }
-                    html = renderWeekHtml(events, weather);
+                    String banner = null;
+                    if (usedCache) {
+                        nextRetryMs = peekRetryDelayMs();
+                        banner = "Offline: using last saved calendar. "
+                                + friendlyNetworkHint(calendarError)
+                                + " Retrying in " + (nextRetryMs / 1000L) + "s…";
+                    }
+                    html = renderWeekHtml(events, weather, banner);
+                    if (!usedCache) {
+                        calendarError = null;
+                    }
                 } catch (Exception e) {
                     calendarError = e;
+                    nextRetryMs = peekRetryDelayMs();
                 }
 
                 final Exception err = calendarError;
                 final String outHtml = html;
+                final boolean fromCache = usedCache;
+                final long retryInMs = nextRetryMs;
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (err != null) {
+                        if (outHtml == null) {
                             showStatusHtml(
-                                    "Calendar load failed",
-                                    escape(String.valueOf(err)),
+                                    "Calendar offline",
+                                    escape(friendlyNetworkHint(err))
+                                            + "<br/><br/>Will retry in "
+                                            + (retryInMs / 1000L)
+                                            + "s. Check Wi‑Fi / DNS if this keeps happening.",
                                     true);
+                            scheduleRetry();
                             return;
                         }
                         try {
@@ -214,16 +262,100 @@ public class MainActivity extends Activity {
                                     applyImmersive();
                                 }
                             }, PAGE_WAIT_MS);
+                            if (fromCache) {
+                                scheduleRetry();
+                            } else {
+                                clearRetry();
+                            }
                         } catch (Exception writeErr) {
                             showStatusHtml(
                                     "Calendar load failed",
                                     escape(String.valueOf(writeErr)),
                                     true);
+                            scheduleRetry();
                         }
                     }
                 });
             }
         }).start();
+    }
+
+    private long peekRetryDelayMs() {
+        int idx = retryAttempt;
+        if (idx >= RETRY_BACKOFF_MS.length) {
+            idx = RETRY_BACKOFF_MS.length - 1;
+        }
+        return RETRY_BACKOFF_MS[idx];
+    }
+
+    private void scheduleRetry() {
+        handler.removeCallbacks(retryRunnable);
+        long delay = peekRetryDelayMs();
+        if (retryAttempt < RETRY_BACKOFF_MS.length - 1) {
+            retryAttempt++;
+        }
+        handler.postDelayed(retryRunnable, delay);
+    }
+
+    private void clearRetry() {
+        handler.removeCallbacks(retryRunnable);
+        retryAttempt = 0;
+    }
+
+    private File icsCacheFile() {
+        return new File(getFilesDir(), ICS_CACHE_FILE);
+    }
+
+    private void saveIcsCache(String ics) {
+        try {
+            OutputStreamWriter writer = new OutputStreamWriter(
+                    new FileOutputStream(icsCacheFile()), "UTF-8");
+            writer.write(ics);
+            writer.close();
+        } catch (Exception ignored) {
+            // Cache is best-effort; live fetch already succeeded.
+        }
+    }
+
+    private String readIcsCache() {
+        File file = icsCacheFile();
+        if (!file.exists() || file.length() == 0) {
+            return null;
+        }
+        try {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(file), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            reader.close();
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String friendlyNetworkHint(Exception err) {
+        if (err == null) {
+            return "Network unavailable.";
+        }
+        Throwable t = err;
+        while (t.getCause() != null && t.getCause() != t) {
+            t = t.getCause();
+        }
+        if (t instanceof UnknownHostException
+                || String.valueOf(err).contains("UnknownHostException")
+                || String.valueOf(err).contains("Unable to resolve host")) {
+            return "DNS failed (could not resolve calendar.google.com). "
+                    + "Guest Wi‑Fi often needs working router DNS or public DNS.";
+        }
+        String msg = err.getMessage();
+        if (msg != null && msg.length() > 0) {
+            return msg;
+        }
+        return String.valueOf(err);
     }
 
     private void loadWeatherPrefs() {
@@ -756,6 +888,10 @@ public class MainActivity extends Activity {
     }
 
     private String renderWeekHtml(List<CalEvent> events, Weather weather) {
+        return renderWeekHtml(events, weather, null);
+    }
+
+    private String renderWeekHtml(List<CalEvent> events, Weather weather, String offlineBanner) {
         TimeZone chicago = TimeZone.getTimeZone("America/Chicago");
         Calendar now = Calendar.getInstance(chicago);
 
@@ -794,6 +930,8 @@ public class MainActivity extends Activity {
         sb.append(".weather-inner{display:table-cell;vertical-align:top;");
         sb.append("border-top:1px solid #2a3540;background:#152032;padding:28px 28px 112px;}");
         sb.append("h1{font-size:32px;margin:20px 20px 6px;font-weight:600;}");
+        sb.append(".offline-banner{margin:0 20px 12px;padding:10px 12px;border-radius:6px;");
+        sb.append("background:#3a2a1a;color:#ffcc80;font-size:15px;line-height:1.35;}");
         sb.append(".meta{margin:0 20px 16px;opacity:.7;font-size:15px;}");
         sb.append(".days{padding-bottom:4px;}");
         sb.append(".day{padding:12px 20px;border-top:1px solid #2a3540;}");
@@ -1031,12 +1169,20 @@ public class MainActivity extends Activity {
         sb.append("</head><body onload='onKioskReady()'><div class='wrap'><div class='main'><div class='main-inner'>");
         sb.append("<div class='cal-scroll' id='calScroll'>");
         sb.append("<h1>Family Calendar</h1>");
+        if (offlineBanner != null && offlineBanner.length() > 0) {
+            sb.append("<div class='offline-banner'>")
+                    .append(escape(offlineBanner))
+                    .append("</div>");
+        }
         sb.append("<div class='meta'>Today + future · ")
                 .append(escape(dayFmt.format(rangeStart.getTime())))
                 .append(" → ")
                 .append(escape(dayFmt.format(rangeEnd.getTime())));
         sb.append(" · America/Chicago · updated ")
                 .append(escape(stampFmt.format(new Date())));
+        if (offlineBanner != null && offlineBanner.length() > 0) {
+            sb.append(" · cached");
+        }
         sb.append("</div><div class='days'>");
 
         // d=0 is always today; never emit rows for days before rangeStart.
