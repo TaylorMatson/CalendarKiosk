@@ -701,26 +701,16 @@ public class MainActivity extends Activity {
             return "<div class='wx-ov' aria-hidden='true'><span class='fog f1'></span>"
                     + "<span class='fog f2'></span><span class='fog f3'></span></div>";
         }
-        if ("wx-drizzle".equals(state)) {
-            return "<div class='wx-ov' aria-hidden='true'><span class='drop d1'></span>"
-                    + "<span class='drop d2'></span><span class='drop d3'></span>"
-                    + "<span class='drop d4'></span></div>";
-        }
-        if ("wx-rain".equals(state)) {
-            return "<div class='wx-ov' aria-hidden='true'><span class='drop d1'></span>"
-                    + "<span class='drop d2'></span><span class='drop d3'></span>"
-                    + "<span class='drop d4'></span><span class='drop d5'></span>"
-                    + "<span class='drop d6'></span></div>";
+        if ("wx-drizzle".equals(state) || "wx-rain".equals(state)) {
+            // No drop <span>s — KitKat software WebView parks CSS/JS particles as
+            // static ticks over TODAY. Rain is a background-position scroll instead.
+            return "<div class='wx-ov' aria-hidden='true'></div>";
         }
         if ("wx-snow".equals(state)) {
-            return "<div class='wx-ov' aria-hidden='true'><span class='flake f1'></span>"
-                    + "<span class='flake f2'></span><span class='flake f3'></span>"
-                    + "<span class='flake f4'></span><span class='flake f5'></span></div>";
+            return "<div class='wx-ov' aria-hidden='true'></div>";
         }
         if ("wx-thunder".equals(state)) {
-            return "<div class='wx-ov' aria-hidden='true'><span class='flash'></span>"
-                    + "<span class='drop d1'></span><span class='drop d3'></span>"
-                    + "<span class='drop d5'></span></div>";
+            return "<div class='wx-ov' aria-hidden='true'><span class='flash'></span></div>";
         }
         return "<div class='wx-ov' aria-hidden='true'></div>";
     }
@@ -1027,44 +1017,54 @@ public class MainActivity extends Activity {
         sb.append("-webkit-animation:wxFog 10s ease-in-out infinite;");
         sb.append("animation:wxFog 10s ease-in-out infinite;");
         sb.append("-webkit-animation-delay:-2s;animation-delay:-2s;}");
-        // Rain / snow particles: NO CSS animation.
-        // KitKat software WebView parks transform keyframes as static ticks over TODAY.
-        // JS (startParticleFalls) drives style.top every tick instead.
-        sb.append(".wx-rain .wx-ov .drop,.wx-drizzle .wx-ov .drop,.wx-thunder .wx-ov .drop,");
-        sb.append(".day-wx .wx-ov .drop{");
-        sb.append("top:-40px;width:2px;height:18px;background:#8ec7ff;border-radius:1px;");
-        sb.append("opacity:.38;-webkit-animation:none!important;animation:none!important;");
-        sb.append("-webkit-transform:none!important;transform:none!important;}");
-        sb.append(".wx-drizzle .wx-ov .drop{width:1px;opacity:.28;height:12px;}");
-        sb.append(".wx-thunder .wx-ov .drop{height:16px;opacity:.32;}");
-        sb.append(".wx-rain .wx-ov .d1,.wx-drizzle .wx-ov .d1,.wx-thunder .wx-ov .d1,");
-        sb.append(".day-wx .wx-ov .d1{left:12%;}");
-        sb.append(".wx-rain .wx-ov .d2,.wx-drizzle .wx-ov .d2,.wx-thunder .wx-ov .d2{left:28%;}");
-        sb.append(".wx-rain .wx-ov .d3,.wx-drizzle .wx-ov .d3,.wx-thunder .wx-ov .d3,");
-        sb.append(".day-wx .wx-ov .d3{left:44%;}");
-        sb.append(".wx-rain .wx-ov .d4,.wx-drizzle .wx-ov .d4,.wx-thunder .wx-ov .d4{left:58%;}");
-        sb.append(".wx-rain .wx-ov .d5,.wx-drizzle .wx-ov .d5,.wx-thunder .wx-ov .d5{left:72%;}");
-        sb.append(".wx-rain .wx-ov .d6,.wx-drizzle .wx-ov .d6,.wx-thunder .wx-ov .d6{left:86%;}");
-        sb.append(".day-wx .wx-ov .drop{width:1px;height:7px;opacity:.4;}");
-        sb.append(".day-wx .wx-ov .d1{left:30%;}");
-        sb.append(".day-wx .wx-ov .d3{left:65%;}");
-        sb.append(".day-wx .wx-ov .d2,.day-wx .wx-ov .d4,.day-wx .wx-ov .d5,.day-wx .wx-ov .d6{");
-        sb.append("display:none;}");
-        // Snow flakes — also JS-driven top (same freeze mode as rain on KitKat).
-        sb.append(".wx-snow .wx-ov .flake,.day-wx.wx-snow .wx-ov .flake{");
-        sb.append("top:-24px;width:6px;height:6px;border-radius:50%;background:#e8eef5;");
-        sb.append("opacity:.36;-webkit-animation:none!important;animation:none!important;");
-        sb.append("-webkit-transform:none!important;transform:none!important;}");
-        sb.append(".wx-snow .wx-ov .f1{left:14%;}");
-        sb.append(".wx-snow .wx-ov .f2{left:32%;width:5px;height:5px;}");
-        sb.append(".wx-snow .wx-ov .f3{left:50%;width:7px;height:7px;}");
-        sb.append(".wx-snow .wx-ov .f4{left:68%;}");
-        sb.append(".wx-snow .wx-ov .f5{left:84%;width:4px;height:4px;}");
-        sb.append(".day-wx.wx-snow .wx-ov .flake{width:3px;height:3px;opacity:.4;}");
-        sb.append(".day-wx.wx-snow .wx-ov .f1{left:28%;}");
-        sb.append(".day-wx.wx-snow .wx-ov .f3{left:62%;}");
-        sb.append(".day-wx.wx-snow .wx-ov .f2,.day-wx.wx-snow .wx-ov .f4,");
-        sb.append(".day-wx.wx-snow .wx-ov .f5{display:none;}");
+        // Rain / drizzle / snow: scrolling streak sheet on the overlay itself.
+        // background-position only (like cloud drift). No drop <span>s = no TODAY ticks.
+        sb.append(".wx-rain .wx-ov,.wx-drizzle .wx-ov,.wx-thunder .wx-ov,.wx-snow .wx-ov,");
+        sb.append(".day-wx.wx-rain .wx-ov,.day-wx.wx-drizzle .wx-ov,.day-wx.wx-thunder .wx-ov,");
+        sb.append(".day-wx.wx-snow .wx-ov{");
+        sb.append("background-repeat:repeat;");
+        sb.append("-webkit-animation:wxRainSheet 0.85s linear infinite;");
+        sb.append("animation:wxRainSheet 0.85s linear infinite;}");
+        sb.append(".wx-rain .wx-ov,.day-wx.wx-rain .wx-ov,.wx-thunder .wx-ov,");
+        sb.append(".day-wx.wx-thunder .wx-ov{");
+        sb.append("background-image:-webkit-repeating-linear-gradient(top,");
+        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 4px,");
+        sb.append("rgba(142,199,255,0.42) 4px,rgba(142,199,255,0.42) 7px,");
+        sb.append("rgba(142,199,255,0) 7px,rgba(142,199,255,0) 16px);");
+        sb.append("background-image:repeating-linear-gradient(180deg,");
+        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 4px,");
+        sb.append("rgba(142,199,255,0.42) 4px,rgba(142,199,255,0.42) 7px,");
+        sb.append("rgba(142,199,255,0) 7px,rgba(142,199,255,0) 16px);");
+        sb.append("background-size:8px 16px;-webkit-background-size:8px 16px;}");
+        sb.append(".wx-drizzle .wx-ov,.day-wx.wx-drizzle .wx-ov{");
+        sb.append("background-image:-webkit-repeating-linear-gradient(top,");
+        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 6px,");
+        sb.append("rgba(142,199,255,0.28) 6px,rgba(142,199,255,0.28) 8px,");
+        sb.append("rgba(142,199,255,0) 8px,rgba(142,199,255,0) 20px);");
+        sb.append("background-image:repeating-linear-gradient(180deg,");
+        sb.append("rgba(142,199,255,0) 0px,rgba(142,199,255,0) 6px,");
+        sb.append("rgba(142,199,255,0.28) 6px,rgba(142,199,255,0.28) 8px,");
+        sb.append("rgba(142,199,255,0) 8px,rgba(142,199,255,0) 20px);");
+        sb.append("background-size:10px 20px;-webkit-background-size:10px 20px;");
+        sb.append("-webkit-animation-duration:1.35s;animation-duration:1.35s;}");
+        sb.append(".wx-snow .wx-ov,.day-wx.wx-snow .wx-ov{");
+        sb.append("background-image:-webkit-repeating-radial-gradient(circle,");
+        sb.append("rgba(232,238,245,0.4) 0px,rgba(232,238,245,0.4) 1px,");
+        sb.append("transparent 2px,transparent 12px);");
+        sb.append("background-image:repeating-radial-gradient(circle,");
+        sb.append("rgba(232,238,245,0.4) 0px,rgba(232,238,245,0.4) 1px,");
+        sb.append("transparent 2px,transparent 12px);");
+        sb.append("background-size:14px 16px;-webkit-background-size:14px 16px;");
+        sb.append("-webkit-animation-duration:2s;animation-duration:2s;}");
+        sb.append(".day-wx.wx-rain .wx-ov,.day-wx.wx-drizzle .wx-ov,.day-wx.wx-thunder .wx-ov,");
+        sb.append(".day-wx.wx-snow .wx-ov{opacity:.65;");
+        sb.append("-webkit-animation-duration:1.05s;animation-duration:1.05s;}");
+        // Never show legacy drop/flake nodes as parked ticks.
+        sb.append(".wx-ov .drop,.wx-ov .flake{display:none!important;visibility:hidden!important;}");
+        sb.append("@-webkit-keyframes wxRainSheet{0%{background-position:0 0;}");
+        sb.append("100%{background-position:0 16px;}}");
+        sb.append("@keyframes wxRainSheet{0%{background-position:0 0;}");
+        sb.append("100%{background-position:0 16px;}}");
         // Thunder flash — opacity only (single property)
         sb.append(".wx-thunder .wx-ov .flash{left:0;top:0;right:0;bottom:0;");
         sb.append("background:#dce9ff;opacity:0;");
@@ -1130,42 +1130,6 @@ public class MainActivity extends Activity {
         sb.append("Kiosk.setWeatherZip(z);return false;}");
         sb.append("function pinToday(){var s=document.getElementById('calScroll');");
         sb.append("if(s){s.scrollTop=0;}}");
-        // KitKat-safe rain/snow: mutate style.top (CSS transform keyframes freeze as ticks).
-        sb.append("function stopParticleFalls(){");
-        sb.append("if(window.__wxFallTimer){clearInterval(window.__wxFallTimer);");
-        sb.append("window.__wxFallTimer=null;}");
-        sb.append("window.__wxFallParts=null;}");
-        sb.append("function startParticleFalls(){");
-        sb.append("stopParticleFalls();");
-        sb.append("var nodes=document.querySelectorAll('.wx-ov .drop,.wx-ov .flake');");
-        sb.append("var parts=[];");
-        sb.append("for(var i=0;i<nodes.length;i++){");
-        sb.append("var el=nodes[i];");
-        sb.append("if(!el||el.style&&el.style.display==='none'){continue;}");
-        sb.append("var cs=window.getComputedStyle?window.getComputedStyle(el):null;");
-        sb.append("if(cs&&cs.display==='none'){continue;}");
-        sb.append("var ov=el.parentNode;var h=180;");
-        sb.append("if(ov&&ov.clientHeight){h=ov.clientHeight;}");
-        sb.append("else if(ov&&ov.parentNode&&ov.parentNode.clientHeight){");
-        sb.append("h=ov.parentNode.clientHeight;}");
-        sb.append("var isFlake=el.className&&el.className.indexOf('flake')>=0;");
-        sb.append("var speed=(isFlake?1.1:2.4)+((i%5)*0.35);");
-        sb.append("var y=-20-((i*37)%Math.max(40,h));");
-        sb.append("el.style.top=y+'px';");
-        sb.append("el.style.webkitAnimation='none';el.style.animation='none';");
-        sb.append("el.style.webkitTransform='none';el.style.transform='none';");
-        sb.append("parts.push({el:el,y:y,speed:speed,max:h+30});");
-        sb.append("}");
-        sb.append("window.__wxFallParts=parts;");
-        sb.append("if(!parts.length){return;}");
-        sb.append("window.__wxFallTimer=setInterval(function(){");
-        sb.append("var p=window.__wxFallParts;if(!p){return;}");
-        sb.append("for(var j=0;j<p.length;j++){");
-        sb.append("var it=p[j];if(!it.el||!it.el.parentNode){continue;}");
-        sb.append("it.y+=it.speed;");
-        sb.append("if(it.y>it.max){it.y=-24-((j*19)%40);}");
-        sb.append("it.el.style.top=Math.round(it.y)+'px';");
-        sb.append("}},33);}");
         sb.append("function kickWxAnim(el){");
         sb.append("if(!el||!el.style){return;}");
         sb.append("el.style.webkitAnimation='none';");
@@ -1175,7 +1139,6 @@ public class MainActivity extends Activity {
         sb.append("el.style.animation='';");
         sb.append("}");
         sb.append("function restartWxOverlays(){");
-        sb.append("stopParticleFalls();");
         sb.append("var ovs=document.querySelectorAll('.wx-ov');");
         sb.append("for(var i=0;i<ovs.length;i++){");
         sb.append("var ov=ovs[i],p=ov.parentNode;if(!p){continue;}");
@@ -1184,11 +1147,10 @@ public class MainActivity extends Activity {
         sb.append("n.setAttribute('aria-hidden','true');");
         sb.append("n.innerHTML=ov.innerHTML;");
         sb.append("p.replaceChild(n,ov);");
+        sb.append("kickWxAnim(n);");
         sb.append("var kids=n.querySelectorAll('.cloud,.fog,.sun,.ray,.flash');");
         sb.append("for(var k=0;k<kids.length;k++){kickWxAnim(kids[k]);}");
-        sb.append("}");
-        sb.append("startParticleFalls();");
-        sb.append("}");
+        sb.append("}}");
         sb.append("function onKioskReady(){pinToday();restartWxOverlays();}");
         sb.append("</script>");
         sb.append("</head><body onload='onKioskReady()'><div class='wrap'><div class='main'><div class='main-inner'>");
