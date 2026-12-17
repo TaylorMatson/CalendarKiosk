@@ -1076,15 +1076,16 @@ public class MainActivity extends Activity {
         sb.append("-webkit-animation-delay:-2s;animation-delay:-2s;}");
         // Rain / drizzle / thunder / snow — discrete falling particles.
         // CSS keyframe loops freeze on KitKat software WebView; JS drives
-        // translate3d each tick (transform only; opacity stays constant).
+        // translate3d via rAF + time-delta (not setInterval) so falls stay smooth
+        // on LAYER_TYPE_SOFTWARE. Opacity stays constant. Clouds stay CSS wxDrift.
         sb.append(".wx-rain .wx-ov .drop,.wx-drizzle .wx-ov .drop,.wx-thunder .wx-ov .drop,");
         sb.append(".day-wx .wx-ov .drop{");
-        sb.append("top:0;left:18%;width:2px;height:18px;background:#8ec7ff;border-radius:1px;");
+        sb.append("top:0;left:18%;width:2px;height:20px;background:#8ec7ff;border-radius:1px;");
         sb.append("opacity:.42;");
         sb.append("-webkit-animation:none!important;animation:none!important;");
         sb.append("-webkit-transform:translate3d(0,-40px,0);transform:translate3d(0,-40px,0);}");
-        sb.append(".wx-drizzle .wx-ov .drop{width:1px;height:12px;opacity:.32;}");
-        sb.append(".wx-thunder .wx-ov .drop{height:16px;opacity:.36;}");
+        sb.append(".wx-drizzle .wx-ov .drop{width:1px;height:14px;opacity:.32;}");
+        sb.append(".wx-thunder .wx-ov .drop{height:18px;opacity:.36;}");
         sb.append(".wx-rain .wx-ov .d1,.wx-drizzle .wx-ov .d1,.wx-thunder .wx-ov .d1{left:18%;}");
         sb.append(".wx-rain .wx-ov .d2,.wx-drizzle .wx-ov .d2,.wx-thunder .wx-ov .d2{left:38%;}");
         sb.append(".wx-rain .wx-ov .d3,.wx-drizzle .wx-ov .d3,.wx-thunder .wx-ov .d3{left:58%;}");
@@ -1097,7 +1098,7 @@ public class MainActivity extends Activity {
         sb.append(".wx-snow .wx-ov .f2{left:36%;width:5px;height:5px;}");
         sb.append(".wx-snow .wx-ov .f3{left:56%;width:7px;height:7px;}");
         sb.append(".wx-snow .wx-ov .f4{left:76%;}");
-        sb.append(".day-wx .wx-ov .drop{width:1px;height:7px;opacity:.45;}");
+        sb.append(".day-wx .wx-ov .drop{width:1px;height:8px;opacity:.45;}");
         sb.append(".day-wx .wx-ov .d1{left:30%;}");
         sb.append(".day-wx .wx-ov .d2{left:55%;}");
         sb.append(".day-wx .wx-ov .d3,.day-wx .wx-ov .d4{display:none;}");
@@ -1179,9 +1180,36 @@ public class MainActivity extends Activity {
         sb.append("el.style.animation='';");
         sb.append("}");
         sb.append("function stopRainFalls(){");
+        sb.append("if(window.__rainRaf){");
+        sb.append("if(window.cancelAnimationFrame){cancelAnimationFrame(window.__rainRaf);}");
+        sb.append("else{clearTimeout(window.__rainRaf);}");
+        sb.append("window.__rainRaf=null;}");
         sb.append("if(window.__rainTimer){clearInterval(window.__rainTimer);");
         sb.append("window.__rainTimer=null;}");
-        sb.append("window.__rainParts=null;}");
+        sb.append("window.__rainParts=null;window.__rainLast=0;}");
+        sb.append("function rainNow(){");
+        sb.append("return (window.performance&&performance.now)?performance.now():Date.now();}");
+        sb.append("function rainTick(){");
+        sb.append("var p=window.__rainParts;if(!p||!p.length){window.__rainRaf=null;return;}");
+        sb.append("var now=rainNow();");
+        sb.append("var last=window.__rainLast||now;");
+        // Cap dt so a main-thread hitch does not teleport drops (streak stutter).
+        sb.append("var dt=Math.min(0.05,Math.max(0,(now-last)/1000));");
+        sb.append("window.__rainLast=now;");
+        sb.append("for(var j=0;j<p.length;j++){");
+        sb.append("var it=p[j];if(!it.el||!it.el.parentNode){continue;}");
+        sb.append("it.y+=it.speed*dt;");
+        sb.append("if(it.y>it.max){it.y=-36-((j*23)%50);}");
+        // Fractional px + webkitTransform only: smoother than round+dual writes
+        // on KitKat software WebView (whole page is one software layer).
+        sb.append("var y=Math.round(it.y*10)/10;");
+        sb.append("var x=it.drift?(Math.round(it.y*it.drift*10)/10):0;");
+        sb.append("it.el.style.webkitTransform='translate3d('+x+'px,'+y+'px,0)';");
+        sb.append("}");
+        sb.append("if(window.requestAnimationFrame){");
+        sb.append("window.__rainRaf=requestAnimationFrame(rainTick);}");
+        sb.append("else{window.__rainRaf=setTimeout(rainTick,16);}");
+        sb.append("}");
         sb.append("function startRainFalls(){");
         sb.append("stopRainFalls();");
         sb.append("var nodes=document.querySelectorAll('.wx-ov .drop,.wx-ov .flake');");
@@ -1195,25 +1223,17 @@ public class MainActivity extends Activity {
         sb.append("else if(ov&&ov.parentNode&&ov.parentNode.clientHeight>0){");
         sb.append("h=ov.parentNode.clientHeight;}");
         sb.append("var isFlake=el.className&&(''+el.className).indexOf('flake')>=0;");
-        sb.append("var speed=(isFlake?1.4:2.8)+(i%4)*0.45;");
+        // px/sec (was ~2.8px/40ms ≈ 70px/s); keep visual speed, vary by index.
+        sb.append("var speed=(isFlake?48:96)+(i%4)*14;");
         sb.append("var y=-36-((i*47)%Math.max(60,h));");
         sb.append("el.style.webkitAnimation='none';el.style.animation='none';");
-        sb.append("var tr='translate3d(0,'+Math.round(y)+'px,0)';");
-        sb.append("el.style.webkitTransform=tr;el.style.transform=tr;");
+        sb.append("el.style.webkitTransform='translate3d(0,'+(Math.round(y*10)/10)+'px,0)';");
         sb.append("parts.push({el:el,y:y,speed:speed,max:h+24,drift:isFlake?0.15:0});");
         sb.append("}");
         sb.append("window.__rainParts=parts;");
         sb.append("if(!parts.length){return;}");
-        sb.append("window.__rainTimer=setInterval(function(){");
-        sb.append("var p=window.__rainParts;if(!p){return;}");
-        sb.append("for(var j=0;j<p.length;j++){");
-        sb.append("var it=p[j];if(!it.el||!it.el.parentNode){continue;}");
-        sb.append("it.y+=it.speed;");
-        sb.append("if(it.y>it.max){it.y=-36-((j*23)%50);}");
-        sb.append("var x=it.drift?Math.round(it.y*it.drift):0;");
-        sb.append("var t='translate3d('+x+'px,'+Math.round(it.y)+'px,0)';");
-        sb.append("it.el.style.webkitTransform=t;it.el.style.transform=t;");
-        sb.append("}},40);}");
+        sb.append("window.__rainLast=rainNow();");
+        sb.append("rainTick();}");
         sb.append("function restartWxOverlays(){");
         sb.append("stopRainFalls();");
         sb.append("var ovs=document.querySelectorAll('.wx-ov');");
